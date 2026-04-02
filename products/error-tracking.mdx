@@ -1,0 +1,123 @@
+---
+title: "Error Tracking"
+description: "Automatically capture and report handled errors from production Ruby applications to the Datadog Error Tracking product."
+keywords: ["error tracking", "handled errors", "exceptions", "ruby", "span events"]
+---
+
+Datadog Error Tracking automatically captures handled errors — exceptions that your application rescues rather than letting propagate — and reports them to the Datadog Error Tracking product. Each error is attached as a span event to the active span at the point it is handled, and is also reported directly to Error Tracking for grouping, triage, and alerting.
+
+This is separate from the automatic error reporting that the tracing library performs for unhandled exceptions. Error Tracking specifically targets the class of errors you catch and deal with in your application, making those failures visible alongside unhandled errors.
+
+<Note>
+  JRuby and TruffleRuby are not supported. Error Tracking requires MRI (CRuby) Ruby.
+</Note>
+
+## Requirements
+
+- Ruby 2.7 or higher (MRI only)
+- `datadog` gem v2.16.0 or higher
+
+## Configuration
+
+Error Tracking is controlled by two settings that determine **scope** (which errors to capture) and **include list** (which files, folders, or gems to instrument).
+
+<Tabs>
+  <Tab title="Environment variables">
+    | Variable | Type | Default | Description |
+    |---|---|---|---|
+    | `DD_ERROR_TRACKING_HANDLED_ERRORS` | String | `nil` | Enable reporting and set scope. Accepted values: `user`, `third_party`, `all` |
+    | `DD_ERROR_TRACKING_HANDLED_ERRORS_INCLUDE` | Array (comma-separated) | `[]` | Limit reporting to specific files, folders, or gems. See [include format](#include-format) below |
+
+    Example:
+
+    ```bash
+    DD_ERROR_TRACKING_HANDLED_ERRORS=user
+    DD_ERROR_TRACKING_HANDLED_ERRORS_INCLUDE=my_service,./lib/payments
+    ```
+  </Tab>
+  <Tab title="Ruby configuration">
+    | Setting | Type | Default | Description |
+    |---|---|---|---|
+    | `c.error_tracking.handled_errors` | String | `nil` | Enable reporting and set scope. Accepted values: `user`, `third_party`, `all` |
+    | `c.error_tracking.handled_errors_include` | Array | `[]` | Limit reporting to specific files, folders, or gems. See [include format](#include-format) below |
+
+    ```ruby
+    Datadog.configure do |c|
+      c.error_tracking.handled_errors         = 'user'
+      c.error_tracking.handled_errors_include = ['my_service', './lib/payments']
+    end
+    ```
+  </Tab>
+</Tabs>
+
+### Scope values
+
+| Value | What is reported |
+|---|---|
+| `user` | Errors handled in your application code (files not belonging to any installed gem) |
+| `third_party` | Errors handled inside third-party gem code |
+| `all` | Errors handled anywhere: user code and gems |
+| `nil` (default) | Error Tracking is disabled; no handled errors are reported |
+
+Setting `handled_errors` to a non-`nil` value enables Error Tracking. If you also set `handled_errors_include`, only errors matching the include list are reported, regardless of the scope value.
+
+## Include format
+
+`DD_ERROR_TRACKING_HANDLED_ERRORS_INCLUDE` (or `c.error_tracking.handled_errors_include`) accepts a comma-separated list of one or more of the following specifiers:
+
+| Specifier | Example | What is matched |
+|---|---|---|
+| File name | `main` | Any file named `main.rb` |
+| Folder name | `subdir` | Every `.rb` file in any folder named `subdir` |
+| Gem name | `rails` | Every `.rb` file in the `rails` gem **and** any project subfolder named `rails` |
+| Absolute path to a file | `/app/lib/payments/gateway.rb` | That specific file |
+| Absolute path to a folder | `/app/lib/payments/` | Every `.rb` file in that folder |
+| Relative path to a file | `./lib/payments/gateway.rb` | That file, relative to the working directory at startup |
+| Relative path to a folder | `./lib/payments/` | Every `.rb` file in that folder, relative to the working directory at startup |
+
+**Ruby version note:** the rescue location matching differs between Ruby versions:
+- Ruby 3.3 or later: the location where the error is **rescued** is matched.
+- Ruby 3.2 or earlier: the location where the error is **raised** is matched.
+
+## How errors are reported
+
+When an instrumented rescue block catches an exception, Error Tracking:
+
+1. Attaches the exception as a span event on the currently active span (requires the tracer to be active)
+2. Sends the error directly to the Error Tracking intake so it is visible even if tracing is not enabled
+
+Errors are grouped by fingerprint in the Error Tracking UI. You can configure alert policies, assign ownership, and track resolution status from the **Error Tracking** section in Datadog.
+
+## Example
+
+Report all errors from user code and from the `stripe` gem:
+
+```ruby
+Datadog.configure do |c|
+  c.error_tracking.handled_errors         = 'user'
+  c.error_tracking.handled_errors_include = ['stripe']
+end
+```
+
+The equivalent environment variable configuration:
+
+```bash
+DD_ERROR_TRACKING_HANDLED_ERRORS=user
+DD_ERROR_TRACKING_HANDLED_ERRORS_INCLUDE=stripe
+```
+
+With this configuration, the following rescue block sends the error to Error Tracking:
+
+```ruby
+begin
+  charge = Stripe::Charge.create(amount: 1000, currency: 'usd', source: token)
+rescue Stripe::CardError => e
+  # This error is captured and reported to Datadog Error Tracking
+  render json: { error: e.message }, status: :payment_required
+end
+```
+
+## Related pages
+
+- [/tracing/manual-instrumentation](/tracing/manual-instrumentation) — attach custom span events manually
+- [/configuration/options](/configuration/options) — full configuration reference

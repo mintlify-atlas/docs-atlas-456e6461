@@ -1,0 +1,472 @@
+---
+title: "Upgrade guide"
+description: "How to upgrade from ddtrace 1.x to the datadog 2.x gem, including breaking changes, renamed APIs, and integration-specific migration steps."
+keywords: ["upgrade", "migration", "ddtrace", "datadog", "breaking changes", "2.0"]
+---
+
+This guide covers the breaking changes introduced in `datadog` 2.0 and how to migrate from `ddtrace` 1.x.
+
+<Note>
+  For most applications using out-of-the-box instrumentation and a configuration file, the
+  migration takes only a few minutes. Start with the [basic migration steps](#basic-migration)
+  and then check the [advanced changes](#advanced-changes) only if you have custom
+  instrumentation, sampling, or processing behavior.
+</Note>
+
+## Basic migration
+
+<Steps>
+  <Step title="Rename the gem in your Gemfile">
+    The gem has been renamed from `ddtrace` to `datadog` to reflect its expanded capabilities
+    (Profiling, Application Security Monitoring, and more).
+
+    ```ruby
+    # Before (ddtrace 1.x)
+    gem 'ddtrace', '~> 1.0', require: 'ddtrace/auto_instrument'
+
+    # After (datadog 2.x)
+    gem 'datadog', '~> 2.0', require: 'datadog/auto_instrument'
+    ```
+
+    Run `bundle install` after updating your Gemfile.
+  </Step>
+
+  <Step title="Verify your Ruby version">
+    `datadog` 2.x requires Ruby 2.5 or later. If you are running Ruby 2.4 or earlier, you must
+    either upgrade Ruby or stay on `ddtrace` 1.x.
+
+    ```bash
+    ruby --version
+    ```
+  </Step>
+
+  <Step title="Handle the datadog-ci extraction (if applicable)">
+    CI visibility has been extracted into a separate gem, `datadog-ci`. If you use CI visibility,
+    add the gem explicitly:
+
+    ```ruby
+    gem 'datadog', '>= 2'
+
+    group :test do
+      gem 'datadog-ci'
+    end
+    ```
+
+    If you do **not** use CI visibility, remove any `Datadog.configure { |c| c.ci.* }` configuration
+    blocks from your codebase.
+  </Step>
+
+  <Step title="Replace `use` with `instrument`">
+    The `use` method was deprecated in 1.0 and removed in 2.0. Replace every call with `instrument`:
+
+    ```ruby
+    # Before (ddtrace 1.x)
+    Datadog.configure do |c|
+      c.tracing.use :mysql2
+    end
+
+    # After (datadog 2.x)
+    Datadog.configure do |c|
+      c.tracing.instrument :mysql2
+    end
+    ```
+  </Step>
+
+  <Step title="Fix type errors in your configuration">
+    Configuration options are now type-checked. Passing a wrong type raises an `ArgumentError`.
+    The most common fix is changing symbol values to strings:
+
+    ```ruby
+    # Before (ddtrace 1.x) — symbols were silently accepted
+    Datadog.configure do |c|
+      c.env = :production
+    end
+
+    # After (datadog 2.x) — must be a String
+    Datadog.configure do |c|
+      c.env = 'production'
+    end
+    ```
+
+    The `DD_EXPERIMENTAL_SKIP_CONFIGURATION_VALIDATION` environment variable has also been removed.
+  </Step>
+
+  <Step title="Review propagation defaults">
+    B3 propagation has been removed from the default propagation style. If your services rely on
+    B3 headers, configure it explicitly:
+
+    | 1.x default                         | 2.0 default            |
+    |-------------------------------------|------------------------|
+    | `datadog,b3multi,b3,tracecontext`   | `datadog,tracecontext` |
+
+    To restore B3 propagation, set the environment variable or configure it explicitly. See
+    [Distributed Tracing](/tracing/distributed-tracing) for details.
+  </Step>
+</Steps>
+
+## Advanced changes
+
+<AccordionGroup>
+  <Accordion title="Tracing API changes">
+    The `span_type` keyword argument has been removed from `Datadog::Tracing.trace`. Use `type`
+    instead. Several alias methods have also been removed:
+
+    | 1.x                                              | 2.0 replacement                           |
+    |--------------------------------------------------|-------------------------------------------|
+    | `Datadog::Tracing.trace(name, span_type: ...)`   | `Datadog::Tracing.trace(name, type: ...)` |
+    | `Datadog::Tracing::SpanOperation#span_id`        | `Datadog::Tracing::SpanOperation#id`      |
+    | `Datadog::Tracing::SpanOperation#span_type`      | `Datadog::Tracing::SpanOperation#type`    |
+    | `Datadog::Tracing::SpanOperation#span_type=`     | `Datadog::Tracing::SpanOperation#type=`   |
+    | `Datadog::Tracing::Span#span_id`                 | `Datadog::Tracing::Span#id`               |
+    | `Datadog::Tracing::Span#span_type`               | `Datadog::Tracing::Span#type`             |
+    | `Datadog::Tracing::Span#span_type=`              | `Datadog::Tracing::Span#type=`            |
+
+    ```ruby
+    # Before (ddtrace 1.x)
+    Datadog::Tracing.trace('my_span', span_type: 'custom') do |span|
+      puts span.span_id
+      span.span_type = 'web'
+    end
+
+    # After (datadog 2.x)
+    Datadog::Tracing.trace('my_span', type: 'custom') do |span|
+      puts span.id
+      span.type = 'web'
+    end
+    ```
+  </Accordion>
+
+  <Accordion title="Configuration API changes">
+    If you write custom instrumentation, the `.lazy` option on configuration settings has been
+    removed. Options are now lazily evaluated by default:
+
+    ```ruby
+    class MySettings < Datadog::Tracing::Contrib::Configuration::Settings
+      option :boom do |o|
+        o.default do
+          true
+        end
+        # Remove the following line — no longer needed in 2.0
+        # o.lazy
+      end
+    end
+    ```
+
+    Additionally, all strings are now frozen by default. Ensure your instrumentation code does
+    not mutate strings returned by the gem.
+
+    The following configuration options were renamed or removed:
+
+    | 1.x option                                               | 2.0 replacement                                     |
+    |----------------------------------------------------------|-----------------------------------------------------|
+    | `tracing.distributed_tracing.propagation_extract_first` | `tracing.propagation_extract_first`                 |
+    | `tracing.distributed_tracing.propagation_extract_style` | `tracing.propagation_style_extract`                 |
+    | `tracing.distributed_tracing.propagation_inject_style`  | `tracing.propagation_style_inject`                  |
+    | `tracing.distributed_tracing.propagation_style`         | `tracing.propagation_style`                         |
+    | `diagnostics.health_metrics.enabled`                    | `health_metrics.enabled`                            |
+    | `diagnostics.health_metrics.statsd`                     | `health_metrics.statsd`                             |
+    | `profiling.advanced.allocation_counting_enabled`        | Removed                                             |
+    | `profiling.advanced.experimental_allocation_enabled`    | `profiling.allocation_enabled`                      |
+    | `profiling.advanced.experimental_timeline_enabled`      | `profiling.advanced.timeline_enabled`               |
+    | `profiling.advanced.force_enable_gc_profiling`          | `profiling.advanced.gc_enabled`                     |
+    | `profiling.advanced.force_enable_legacy_profiler`       | Removed                                             |
+    | `profiling.advanced.force_enable_new_profiler`          | Removed                                             |
+    | `profiling.advanced.legacy_transport_enabled`           | Removed                                             |
+    | `profiling.advanced.max_events`                         | Removed                                             |
+    | `c.tracing.client_ip.enabled` (env: `DD_TRACE_CLIENT_IP_HEADER_DISABLED`) | Use `DD_TRACE_CLIENT_IP_ENABLED` |
+  </Accordion>
+
+  <Accordion title="Log correlation changes">
+    Several fields have been removed from `Datadog::Tracing::Correlation::Identifier`. It no longer
+    responds to:
+
+    - `span_name`
+    - `span_resource`
+    - `span_service`
+    - `span_type`
+    - `trace_name`
+    - `trace_resource`
+    - `trace_service`
+
+    The return types of `trace_id` and `span_id` changed from `Integer` to `String`:
+
+    ```ruby
+    # ddtrace 1.x
+    Datadog::Tracing.correlation.span_id
+    # => 50288418819650436  (Integer)
+
+    # datadog 2.x
+    Datadog::Tracing.correlation.span_id
+    # => '50288418819650436'  (String)
+    ```
+
+    If you manually correlate logs, verify that your log parsers and downstream consumers are
+    compatible with string IDs. See [Log Correlation](/guides/log-correlation) for the current
+    implementation.
+  </Accordion>
+
+  <Accordion title="Distributed tracing changes">
+    ### Propagation API
+
+    `Datadog::Tracing::Propagation::HTTP` has moved to `Datadog::Tracing::Contrib::HTTP`:
+
+    ```ruby
+    # ddtrace 1.x
+    Datadog::Tracing::Propagation::HTTP.inject!
+    Datadog::Tracing::Propagation::HTTP.extract
+
+    # datadog 2.x
+    Datadog::Tracing::Contrib::HTTP.inject
+    Datadog::Tracing::Contrib::HTTP.extract
+    ```
+
+    ### Environment variables
+
+    | 1.x                            | 2.0                                  |
+    |--------------------------------|--------------------------------------|
+    | `DD_PROPAGATION_STYLE_INJECT`  | `DD_TRACE_PROPAGATION_STYLE_INJECT`  |
+    | `DD_PROPAGATION_STYLE_EXTRACT` | `DD_TRACE_PROPAGATION_STYLE_EXTRACT` |
+
+    Propagation style values are now case-insensitive.
+
+    ### Constant changes
+
+    Constants at `Datadog::Tracing::Distributed::Headers::Ext` have been removed:
+
+    | 1.x                                                                            | 2.0                                                             |
+    |--------------------------------------------------------------------------------|-----------------------------------------------------------------|
+    | `Datadog::Tracing::Distributed::Headers::Ext::HTTP_HEADER_TRACE_ID`            | `Datadog::Tracing::Distributed::Datadog::TRACE_ID_KEY`          |
+    | `Datadog::Tracing::Distributed::Headers::Ext::HTTP_HEADER_PARENT_ID`           | `Datadog::Tracing::Distributed::Datadog::PARENT_ID_KEY`         |
+    | `Datadog::Tracing::Distributed::Headers::Ext::HTTP_HEADER_SAMPLING_PRIORITY`   | `Datadog::Tracing::Distributed::Datadog::SAMPLING_PRIORITY_KEY` |
+    | `Datadog::Tracing::Distributed::Headers::Ext::HTTP_HEADER_ORIGIN`              | `Datadog::Tracing::Distributed::Datadog::ORIGIN_KEY`            |
+    | `Datadog::Tracing::Distributed::Headers::Ext::HTTP_HEADER_TAGS`                | `Datadog::Tracing::Distributed::Datadog::TAGS_KEY`              |
+    | `Datadog::Tracing::Distributed::Headers::Ext::B3_HEADER_TRACE_ID`              | `Datadog::Tracing::Distributed::B3Multi::B3_TRACE_ID_KEY`       |
+    | `Datadog::Tracing::Distributed::Headers::Ext::B3_HEADER_SPAN_ID`               | `Datadog::Tracing::Distributed::B3Multi::B3_SPAN_ID_KEY`        |
+    | `Datadog::Tracing::Distributed::Headers::Ext::B3_HEADER_SAMPLED`               | `Datadog::Tracing::Distributed::B3Multi::B3_SAMPLED_KEY`        |
+    | `Datadog::Tracing::Distributed::Headers::Ext::B3_HEADER_SINGLE`                | `Datadog::Tracing::Distributed::B3Single::B3_SINGLE_HEADER_KEY` |
+  </Accordion>
+
+  <Accordion title="Transport changes">
+    The `c.tracing.transport_options` option has been removed. Use the following dedicated options
+    instead:
+
+    - `c.agent.timeout_seconds` (or `DD_TRACE_AGENT_TIMEOUT_SECONDS`)
+    - `c.agent.uds_path`
+    - `c.agent.use_ssl`
+
+    | 1.x                                                              | 2.0                                                     |
+    |------------------------------------------------------------------|---------------------------------------------------------|
+    | `Datadog::Transport::Ext::HTTP`                                  | `Datadog::Core::Transport::Ext::HTTP`                   |
+    | `Datadog::Transport::Ext::Test`                                  | `Datadog::Core::Transport::Ext::Test`                   |
+    | `Datadog::Transport::Ext::UnixSocket`                            | `Datadog::Core::Transport::Ext::UnixSocket`             |
+    | `Datadog::Core::Configuration::Ext::Transport::ENV_DEFAULT_HOST` | `Datadog::Core::Configuration::Agent::ENV_DEFAULT_HOST` |
+    | `Datadog::Tracing::Transport::HTTP#default_hostname`             | Removed                                                 |
+    | `Datadog::Tracing::Transport::HTTP#default_port`                 | Removed                                                 |
+    | `Datadog::Tracing::Transport::HTTP#default_url`                  | Removed                                                 |
+  </Accordion>
+
+  <Accordion title="Sampling changes">
+    The `c.tracing.priority_sampling` configuration option has been removed. Use `c.tracing.sampling.default_rate` (or `DD_TRACE_SAMPLE_RATE`) and `c.tracing.sampling.rules` (or `DD_TRACE_SAMPLING_RULES`) instead.
+
+    Most built-in sampler utility classes have been made internal and should not be instantiated directly. If you had a custom sampler, update it to implement the `Datadog::Tracing::Sampling::Sampler` interface: a class that responds to `#sample!(trace)` and `#sample_rate(trace)`, then assign it to `c.tracing.sampler`.
+
+    ```ruby
+    # Before (ddtrace 1.x) — various built-in sampler classes
+    Datadog.configure do |c|
+      c.tracing.sampler = Datadog::Tracing::Sampling::RateSampler.new(0.5)
+    end
+
+    # After (datadog 2.x) — use built-in config options or a custom sampler
+    Datadog.configure do |c|
+      c.tracing.sampling.default_rate = 0.5
+      # Or for advanced cases: c.tracing.sampler = MyCustomSampler.new
+    end
+    ```
+
+    See [Trace Sampling](/tracing/sampling) for the full sampling reference.
+  </Accordion>
+</AccordionGroup>
+
+## Integration-specific changes
+
+<AccordionGroup>
+  <Accordion title="Error handling (most integrations)">
+    The `error_handler` option has been renamed to `on_error` across most integrations. Update
+    your configuration:
+
+    ```ruby
+    # Before (ddtrace 1.x)
+    Datadog.configure do |c|
+      c.tracing.instrument :delayed_job, error_handler: my_proc
+    end
+
+    # After (datadog 2.x)
+    Datadog.configure do |c|
+      c.tracing.instrument :delayed_job, on_error: my_proc
+    end
+    ```
+
+    Affected integrations: DelayedJob, PG, Que, Resque, Shoryuken, Sidekiq, Sneakers.
+  </Accordion>
+
+  <Accordion title="Excon and Faraday">
+    The `error_handler` option has been replaced by `error_status_codes`. The default is
+    `400...600` (all client and server errors). In 1.x, only server errors were tagged by
+    default.
+
+    ```ruby
+    # Before (ddtrace 1.x)
+    Datadog.configure do |c|
+      c.tracing.instrument :excon, error_handler: lambda do |response|
+        (400...600).cover?(response[:status])
+      end
+    end
+
+    # After (datadog 2.x)
+    Datadog.configure do |c|
+      c.tracing.instrument :excon, error_status_codes: 400...600
+    end
+    ```
+
+    Use `on_error` to handle exceptions (e.g. `Excon::Error::Timeout`, `Faraday::ConnectionFailed`).
+
+    The `error_status_codes` option accepts a range (`400...600`) or an array of ranges and
+    integers (`[403, 500...600]`). When set via environment variable, use a dash for end-excluded
+    ranges and a comma for arrays:
+
+    ```ruby
+    Datadog.configure do |c|
+      c.tracing.instrument :http, error_status_codes: [403, 500...600]
+      # equivalent to: ENV['DD_TRACE_HTTP_ERROR_STATUS_CODES'] = '403,500-599'
+    end
+    ```
+  </Accordion>
+
+  <Accordion title="Grape">
+    The `error_statuses` option has been renamed to `error_status_codes`:
+
+    ```ruby
+    # Before (ddtrace 1.x)
+    Datadog.configure do |c|
+      c.tracing.instrument :grape, error_statuses: '400,500-599'
+    end
+
+    # After (datadog 2.x)
+    Datadog.configure do |c|
+      c.tracing.instrument :grape, error_status_codes: [400, 500..599]
+    end
+    ```
+  </Accordion>
+
+  <Accordion title="GraphQL">
+    Supported versions changed to `>= 2.2.6` plus select backported versions:
+
+    | Branch   | Supported version   |
+    |----------|---------------------|
+    | `2.1.x`  | `>= 2.1.11, < 2.2`  |
+    | `2.0.x`  | `>= 2.0.28, < 2.1`  |
+    | `1.13.x` | `>= 1.13.21, < 2.0` |
+
+    Class-based schema definitions are no longer supported or patched.
+
+    The `schemas` option is now optional — all schemas are instrumented by default.
+
+    Instrument with `GraphQL::Tracing::DataDogTrace`. Set `with_deprecated_tracer: true` to roll
+    back to `GraphQL::Tracing::DataDogTracing`.
+  </Accordion>
+
+  <Accordion title="gRPC">
+    The `error_handler`, `server_error_handler`, and `client_error_handler` options are removed.
+    Replace them with a single `on_error` handler that distinguishes server vs. client by span name:
+
+    ```ruby
+    Datadog.configure do |c|
+      c.tracing.instrument :grpc, on_error: proc do |span, error|
+        if span.name == 'grpc.service'
+          # Handle server instrumentation errors
+        end
+
+        if span.name == 'grpc.client'
+          # Handle client instrumentation errors
+        end
+      end
+    end
+    ```
+  </Accordion>
+
+  <Accordion title="Rack">
+    The `request_queuing` option type changed from `Symbol` to `Boolean`. The old
+    `:exclude_request` behavior is now the default when `true`:
+
+    ```ruby
+    # Before (ddtrace 1.x)
+    Datadog.configure do |c|
+      c.tracing.instrument :rack, request_queuing: :exclude_request
+    end
+
+    # After (datadog 2.x)
+    Datadog.configure do |c|
+      c.tracing.instrument :rack, request_queuing: true
+    end
+    ```
+
+    The top-level span is renamed from `http_server.queue` to `http.proxy.request`, with an
+    additional `http.proxy.queue` span for load balancer queue time. If you have monitors,
+    dashboards, or notebooks that reference `http_server.queue`, use the following snippet during
+    migration:
+
+    ```ruby
+    Datadog::Tracing.before_flush(
+      Datadog::Tracing::Pipeline::SpanProcessor.new do |span|
+        if span.name == 'http.proxy.request'
+          span.name = 'http_server.queue'
+        end
+      end
+    )
+    ```
+  </Accordion>
+
+  <Accordion title="Sidekiq">
+    In addition to renaming `error_handler` to `on_error`, the `tag_args` option has been
+    removed. Use `quantize` instead:
+
+    ```ruby
+    # Before (ddtrace 1.x)
+    Datadog.configure do |c|
+      c.tracing.instrument :sidekiq, tag_args: true
+    end
+
+    # After (datadog 2.x)
+    Datadog.configure do |c|
+      c.tracing.instrument :sidekiq, quantize: { args: { show: :all } }
+    end
+    ```
+
+    Worker-specific configuration via the `#datadog_tracer_config` method is no longer supported.
+  </Accordion>
+
+  <Accordion title="Rails">
+    - Rails 3 support has been dropped. Rails 4+ is required.
+    - The `exception_controller` option has been removed.
+    - See the Rack section above for `request_queuing` changes.
+  </Accordion>
+
+  <Accordion title="Elasticsearch">
+    Only the Elasticsearch `transport` object can be configured directly. Passing the client
+    itself is no longer supported:
+
+    ```ruby
+    # Before (ddtrace 1.x)
+    Datadog.configure_onto(client, **options)
+    Datadog.configure_onto(client.transport, **options)
+
+    # After (datadog 2.x)
+    Datadog.configure_onto(client.transport, **options)
+    ```
+  </Accordion>
+
+  <Accordion title="OpenTracing">
+    OpenTracing support has been removed entirely. Migrate to OpenTelemetry. See
+    [OpenTelemetry configuration](/configuration/opentelemetry).
+  </Accordion>
+</AccordionGroup>

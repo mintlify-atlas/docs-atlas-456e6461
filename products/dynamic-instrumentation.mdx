@@ -1,0 +1,194 @@
+---
+title: "Dynamic Instrumentation"
+description: "Add log probes to running production Ruby code without redeployment using Datadog Dynamic Instrumentation."
+keywords: ["dynamic instrumentation", "live debugger", "log probes", "method probes", "line probes", "ruby"]
+---
+
+Dynamic Instrumentation lets you capture snapshots of application state — local variables, method arguments, return values, and stack traces — from a running production service without modifying source code, building a new artifact, or restarting the process. Probes are created and managed from the Datadog UI and delivered to your application via Remote Configuration.
+
+<Warning>
+  Dynamic Instrumentation for Ruby is currently in **limited preview**. Development environments are not supported. Some probe types available in other languages (metric probes, span probes, dynamic span tags) are not yet available for Ruby.
+</Warning>
+
+## Requirements
+
+- Datadog Agent 7.49.0 or higher
+- Ruby 2.6 or higher, MRI (CRuby) only — JRuby and other implementations are not supported
+- The `libdatadog_api` C extension must compile successfully; Dynamic Instrumentation will not activate without it
+- Rack-based application (Rails, Sinatra, or any other Rack-compatible framework)
+  - Background jobs (Sidekiq, Resque, etc.) are not yet supported
+- [Remote Configuration](https://docs.datadoghq.com/remote_configuration/) enabled in the Datadog Agent
+
+## Setup
+
+<Steps>
+  <Step title="Enable Dynamic Instrumentation">
+    Set the environment variable before starting your application:
+
+    ```bash
+    DD_DYNAMIC_INSTRUMENTATION_ENABLED=true
+    ```
+
+    Dynamic Instrumentation can also be enabled in your `Datadog.configure` block, but the environment variable is the recommended approach for production deployments:
+
+    ```ruby
+    Datadog.configure do |c|
+      c.dynamic_instrumentation.enabled = true
+    end
+    ```
+  </Step>
+
+  <Step title="Set the environment">
+    Dynamic Instrumentation requires a production environment. Ensure `DD_ENV` is set:
+
+    ```bash
+    DD_ENV=prod
+    ```
+
+    Development environments are explicitly not supported.
+  </Step>
+
+  <Step title="Set source code metadata">
+    Attach git metadata so that the Datadog UI can display source code alongside probe output:
+
+    ```bash
+    DD_GIT_REPOSITORY_URL=https://github.com/example-org/repo
+    DD_GIT_COMMIT_SHA=$(git rev-parse HEAD)
+    ```
+
+    Both variables are required for the source viewer to resolve file and line numbers to your repository.
+  </Step>
+
+  <Step title="Restart and verify">
+    Restart your application with the environment variables set. Dynamic Instrumentation is activated on the first HTTP request processed by the application — it is not active immediately at boot.
+
+    Navigate to **APM > Dynamic Instrumentation** in the Datadog UI, select your service and environment, and confirm the service appears.
+  </Step>
+
+  <Step title="Create your first probe">
+    In the Dynamic Instrumentation UI:
+
+    1. Select your service and environment
+    2. Browse to the file and line number you want to instrument
+    3. Create a **log probe** to capture variable values at that location
+    4. Save the probe — it is delivered to your application via Remote Configuration within seconds
+  </Step>
+</Steps>
+
+## Probe types
+
+### Currently supported
+
+Ruby Dynamic Instrumentation supports **log probes** only. Log probes can be created as either line probes or method probes.
+
+#### Line probes
+
+A line probe captures application state at a specific line of code.
+
+**What is captured:**
+- Local variables at that point in execution
+- Method parameters (when the probe is inside a method)
+- Stack traces
+- Execution context
+
+**Lines that can be instrumented:**
+
+```ruby
+def foo(param)              # No  — method definition line
+  rv = if param == 1        # Yes
+    'yes'                   # Yes
+  else                      # No  — else clause
+    'no'                    # Yes
+  end                       # No  — end keyword (not last)
+  rv                        # Yes
+end                         # Yes — final end of a method
+```
+
+Lines that **cannot** be targeted: method definition lines (`def`), `else`/`elsif` clauses, non-final `end` keywords, comment-only lines, and empty lines.
+
+#### Method probes
+
+A method probe instruments the entry and exit points of a named method.
+
+**What is captured:**
+- Method arguments at entry
+- Return value at exit
+- Method execution duration
+- Exceptions raised
+
+**Limitation:** local variables defined inside the method body are not captured by method probes. Use a line probe inside the method if you need mid-execution variable values.
+
+### Not yet supported
+
+The following probe types are available in other languages but not yet in Ruby:
+
+- Metric probes
+- Span probes
+- Dynamic span tags
+
+## Expression language
+
+Probes support a condition expression language for filtering when a probe fires and for building log message templates.
+
+### Ruby-specific considerations
+
+Ruby instance variables are prefixed with `@`, which conflicts with the following special expression language variables:
+
+| Expression language variable | Meaning |
+|---|---|
+| `@return` | Return value of the method |
+| `@duration` | Duration of the method execution |
+| `@exception` | Any exception raised by the method |
+| `@it` | Current item in collection operations |
+| `@key` | Current key in hash operations |
+| `@value` | Current value in hash operations |
+
+If your code has instance variables named `@return`, `@duration`, etc., they will be shadowed by the expression language special variables and cannot be accessed in probe expressions.
+
+### Field access
+
+`getmember` looks up instance variables directly. Computed attributes defined as methods are not accessible via `getmember`, because DI avoids invoking application code during data capture.
+
+### Type support
+
+| Operation | Supported types |
+|---|---|
+| `len()` | Array, String, Hash |
+| `isEmpty()` | nil, Numeric, Array, String |
+| `contains()` | String in String, or element in Array |
+
+Using these operations on unsupported types raises an error and prevents the probe condition from being evaluated.
+
+## Data capture limits
+
+| Limit | Default |
+|---|---|
+| Maximum snapshot size | 1 MB |
+| Object/collection nesting depth | 3 levels |
+| Collection size (arrays and hashes) | 100 elements |
+| String length | 255 characters |
+| Instance variables per object | 20 |
+
+Snapshots exceeding 1 MB are dropped entirely. Increase the per-probe capture depth when working with complex objects such as ActiveRecord models, which store attributes more than 3 levels deep.
+
+## Rate limits and circuit breaker
+
+**Default rate limits:**
+
+| Probe type | Default rate |
+|---|---|
+| Non-capturing probes | 5,000 invocations/second |
+| Capturing probes (with snapshots) | 1 invocation/second |
+
+**Circuit breaker:** if a probe's execution overhead exceeds 0.5 seconds of CPU time, it is automatically disabled to protect application performance. Recreate the probe in the UI to re-enable it.
+
+## Code loading considerations
+
+- Files must be loaded **after** Dynamic Instrumentation code tracking starts. Code required before the tracer initializes cannot be instrumented with line probes (method probes still work for pre-loaded classes).
+- Code executed via `eval()` cannot be instrumented.
+- If multiple files match the path specified in a line probe, instrumentation fails — use a more specific path.
+- Ensure the `datadog` gem is required early in your application boot sequence so that code tracking starts before application code loads.
+
+## Getting help
+
+For the latest updates, known issues, and feedback, contact Datadog Support or your account team. See also the [Dynamic Instrumentation overview](https://docs.datadoghq.com/dynamic_instrumentation/) and [Expression Language reference](https://docs.datadoghq.com/dynamic_instrumentation/expression-language/) on the Datadog documentation site.

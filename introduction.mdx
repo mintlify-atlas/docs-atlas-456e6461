@@ -1,0 +1,79 @@
+---
+title: "Introduction"
+description: "An overview of the datadog gem — Datadog's official Ruby client library for APM, profiling, security, and more."
+keywords: ["ruby", "datadog", "gem", "tracing", "apm", "profiling", "appsec"]
+---
+
+`datadog` is Datadog's client library for Ruby. It includes a suite of tools that provide visibility into the performance and security of Ruby applications, enabling you to identify bottlenecks and other issues across your entire stack.
+
+<Note>
+  This documentation covers `datadog` gem v2.x. If you are looking for `ddtrace` gem v1.x documentation, see the [upgrade guide](/guides/upgrade-guide).
+</Note>
+
+## What the gem provides
+
+The `datadog` gem bundles several Datadog products into a single library. You do not need to install separate gems for tracing, profiling, or security — they are all included.
+
+<CardGroup cols={2}>
+  <Card title="APM / Distributed Tracing" icon="diagram-project" href="/tracing/manual-instrumentation">
+    Automatically or manually instrument your Ruby application to collect traces. Visualize request flows across services, identify slow queries, and measure latency end-to-end.
+  </Card>
+  <Card title="Profiling" icon="chart-line" href="/products/profiling">
+    Continuously profile CPU usage and memory allocations in production with minimal overhead. Pinpoint hot code paths without a separate profiler binary.
+  </Card>
+  <Card title="App & API Protection" icon="shield-halved" href="/products/appsec">
+    Detect and block runtime attacks — SQL injection, XSS, path traversal, and more — without changing your application code.
+  </Card>
+  <Card title="Dynamic Instrumentation" icon="wand-magic-sparkles" href="/products/dynamic-instrumentation">
+    Capture logs, metrics, and spans from any line of running production code without redeploying or restarting your application.
+  </Card>
+  <Card title="Error Tracking" icon="triangle-exclamation" href="/products/error-tracking">
+    Automatically collect and group handled and unhandled exceptions so you can triage and resolve errors faster.
+  </Card>
+  <Card title="OpenTelemetry" icon="globe" href="/configuration/opentelemetry">
+    Use the OpenTelemetry API alongside — or instead of — the Datadog tracer. The gem accepts OTLP traces and exposes an OTel-compatible API.
+  </Card>
+</CardGroup>
+
+## Ruby version compatibility
+
+The `datadog` gem v2.x supports the following Ruby runtimes:
+
+| Runtime | Minimum version | Notes |
+| ------- | --------------- | ----- |
+| MRI (CRuby) | 2.5.0 | Tested up to Ruby 4.0 prereleases |
+| JRuby | 9.2 | JRuby support is deprecated — see the post-install message |
+
+<Warning>
+  JRuby support in `datadog` v2 is deprecated. If you rely on JRuby, check the [compatibility guide](/guides/compatibility) for details before upgrading.
+</Warning>
+
+For a full list of supported frameworks, web servers, and third-party libraries, see the [compatibility guide](/guides/compatibility).
+
+## How it fits into the Datadog platform
+
+The `datadog` gem sends telemetry to the **Datadog Agent**, which runs as a sidecar on the same host or in the same network as your application. The Agent buffers and forwards data to the Datadog backend. You do not need to configure a direct connection from your application to `datadoghq.com`.
+
+```
+Your Ruby app  →  Datadog Agent  →  Datadog platform
+(datadog gem)     (localhost:8126)
+```
+
+By default, the gem connects to the Agent over HTTP on `127.0.0.1:8126`, or via Unix Domain Socket at `/var/run/datadog/apm.socket` if the socket exists. See [Installation](/installation) for container and custom-host configuration.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="gem" href="/installation">
+    Add the gem to your Gemfile and configure the Datadog Agent.
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get your first traces into the APM UI in under five minutes.
+  </Card>
+  <Card title="Auto-instrumentation" icon="bolt" href="/configuration/auto-instrumentation">
+    Learn how `datadog/auto_instrument` enables zero-config setup.
+  </Card>
+  <Card title="Configuration options" icon="sliders" href="/configuration/options">
+    Explore every configuration setting available in `Datadog.configure`.
+  </Card>
+</CardGroup>

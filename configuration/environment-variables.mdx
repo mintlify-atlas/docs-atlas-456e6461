@@ -1,0 +1,110 @@
+---
+title: "Environment Variables"
+description: "Complete reference of DD_ environment variables for the Datadog Ruby client library."
+keywords: ["environment variables", "DD_", "configuration", "ruby", "datadog"]
+---
+
+Environment variables provide a way to configure the Datadog Ruby client library without changing application code. They are the lowest-priority configuration method — options set in `Datadog.configure` take precedence.
+
+```bash
+DD_SERVICE=billing-api DD_ENV=production bundle exec rails s
+```
+
+See [Configuration Options](/configuration/options) for the equivalent code-based configuration.
+
+---
+
+## Core
+
+| Variable | Type | Default | Description |
+|---|---|---|---|
+| `DD_SERVICE` | String | Ruby filename | Service name used to group traces in Datadog. Maps to `c.service`. |
+| `DD_ENV` | String | `nil` | Deployment environment (e.g. `production`, `staging`). Maps to `c.env`. |
+| `DD_VERSION` | String | `nil` | Application version (e.g. `1.3.0`). Maps to `c.version`. |
+| `DD_SITE` | String | `nil` | Datadog site to send data to. When unset, defaults to `app.datadoghq.com`. Set to `datadoghq.eu` for the EU site. |
+| `DD_TAGS` | String | `""` | Global custom tags as comma-separated `key:value` pairs, e.g. `layer:api,team:intake`. Maps to `c.tags`. |
+| `DD_API_KEY` | String | `nil` | Datadog API key. Required for agentless setups. |
+
+---
+
+## Agent connection
+
+| Variable | Type | Default | Description |
+|---|---|---|---|
+| `DD_AGENT_HOST` | String | `127.0.0.1` | Hostname or IP address of the Datadog Agent. Maps to `c.agent.host`. |
+| `DD_TRACE_AGENT_PORT` | Integer | `8126` | TCP port for the Agent's APM receiver. Maps to `c.agent.port`. |
+| `DD_TRACE_AGENT_URL` | String | `nil` | Full Agent URL (e.g. `http://localhost:8126` or `unix:///var/run/datadog/apm.socket`). Takes priority over `DD_AGENT_HOST` and `DD_TRACE_AGENT_PORT`. |
+| `DD_TRACE_AGENT_TIMEOUT_SECONDS` | Integer | `30` (HTTP) / `1` (UDS) | Network timeout in seconds for Agent requests. Maps to `c.agent.timeout_seconds`. |
+
+---
+
+## Tracing
+
+| Variable | Type | Default | Description |
+|---|---|---|---|
+| `DD_TRACE_ENABLED` | Boolean | `true` | Enable or disable trace collection. When `false`, instrumentation still runs but no traces are sent. Maps to `c.tracing.enabled`. |
+| `DD_TRACE_SAMPLE_RATE` | Float | `nil` | Default trace sampling rate between `0.0` and `1.0`. When unset, the tracer uses automatic priority sampling. Maps to `c.tracing.sampling.default_rate`. |
+| `DD_TRACE_RATE_LIMIT` | Integer | `100` | Maximum traces sampled per second. Prevents ingestion overages during traffic spikes. Maps to `c.tracing.sampling.rate_limit`. |
+| `DD_TRACE_SAMPLING_RULES` | String (JSON) | `nil` | Trace-level sampling rules as a JSON array of objects. Each object must have `sample_rate` (float) and optional `name`, `service`, `resource`, `tags`. Rules apply in order; first match wins. |
+| `DD_SPAN_SAMPLING_RULES` | String (JSON) | `nil` | Single span sampling rules. Allows keeping specific spans even when their trace is dropped. |
+| `DD_LOGS_INJECTION` | Boolean | `true` | Automatically inject trace correlation IDs into Rails logs. Supports `ActiveSupport::TaggedLogging`, `lograge`, and `semantic_logger`. Maps to `c.tracing.log_injection`. |
+| `DD_TRACE_HEADER_TAGS` | String | `nil` | Comma-separated list of HTTP headers to record as span tags (e.g. `X-Request-ID,X-Forwarded-For`). Maps to `c.tracing.header_tags`. |
+| `DD_TRACE_BAGGAGE_TAG_KEYS` | String | `user.id,session.id,account.id` | Comma-separated baggage keys to promote to span tags with a `baggage.` prefix. Use `*` for all keys, `""` to disable. Maps to `c.tracing.baggage_tag_keys`. |
+| `DD_TRACE_REPORT_HOSTNAME` | Boolean | `false` | Add the hostname as a tag on all traces. Maps to `c.tracing.report_hostname`. |
+| `DD_TRACE_128_BIT_TRACEID_GENERATION_ENABLED` | Boolean | `true` | Generate 128-bit trace IDs. Set to `false` to generate 64-bit IDs. Maps to `c.tracing.trace_id_128_bit_generation_enabled`. |
+| `DD_TRACE_PROPAGATION_STYLE` | String | `nil` | Comma-separated list of propagation formats for both extract and inject (e.g. `tracecontext,datadog`). Overridden by the more specific extract/inject variables. |
+| `DD_TRACE_PROPAGATION_STYLE_EXTRACT` | String | `datadog,tracecontext,baggage` | Comma-separated ordered list of propagation formats to try when extracting incoming context. Baggage is always extracted in addition if present. Values are case-insensitive. |
+| `DD_TRACE_PROPAGATION_STYLE_INJECT` | String | `datadog,tracecontext,baggage` | Comma-separated list of propagation formats to inject into outgoing requests. All listed formats are injected simultaneously. Values are case-insensitive. |
+| `DD_TRACE_PROPAGATION_EXTRACT_FIRST` | Boolean | `false` | Stop after the first successfully extracted propagation format, without enriching with additional formats. |
+| `DD_TRACE_DEBUG` | Boolean | `false` | Enable verbose debug logging. Not recommended for production. Maps to `c.diagnostics.debug`. |
+| `DD_TRACE_STARTUP_LOGS` | Boolean | `nil` | Print a tracing configuration report at startup. When unset, enabled automatically in non-development environments. |
+| `DD_TRACE_PEER_SERVICE_MAPPING` | String | `nil` | Comma-separated remapping rules for `peer.service` tags across all integrations (e.g. `old_name:new_name`). |
+| `DD_TRACE_REMOVE_INTEGRATION_SERVICE_NAMES_ENABLED` | Boolean | `false` | When `true`, the default `service_name` for all integrations is set to the application service name instead of the integration name. |
+| `DD_TRACE_NATIVE_SPAN_EVENTS` | Boolean | `false` | Force native span events format regardless of Agent support. Useful for agentless setups. |
+
+### Per-integration enable flag
+
+Each supported integration can be disabled independently with:
+
+```
+DD_TRACE_<INTEGRATION>_ENABLED=false
+```
+
+Where `<INTEGRATION>` is the uppercase integration name, e.g.:
+
+```bash
+DD_TRACE_REDIS_ENABLED=false
+DD_TRACE_RAILS_ENABLED=false
+DD_TRACE_FARADAY_ENABLED=false
+```
+
+See [Integrations](/tracing/integrations) for the full list of integration names.
+
+---
+
+## Products
+
+| Variable | Type | Default | Description |
+|---|---|---|---|
+| `DD_PROFILING_ENABLED` | Boolean | `false` | Enable the [Continuous Profiler](/products/profiling). Maps to `c.profiling.enabled`. |
+| `DD_APPSEC_ENABLED` | Boolean | `false` | Enable [App & API Protection](/products/appsec). Maps to `c.appsec.enabled`. |
+| `DD_DYNAMIC_INSTRUMENTATION_ENABLED` | Boolean | `false` | Enable [Dynamic Instrumentation](/products/dynamic-instrumentation). Maps to `c.dynamic_instrumentation.enabled`. |
+| `DD_DATA_STREAMS_ENABLED` | Boolean | `false` | Enable [Data Streams Monitoring](/products/data-streams). Maps to `c.data_streams.enabled`. |
+| `DD_ERROR_TRACKING_HANDLED_ERRORS` | String | `nil` | Comma-separated list of error class names to track as handled errors in [Error Tracking](/products/error-tracking) (e.g. `ArgumentError,MyApp::NotFoundError`). |
+| `DD_RUNTIME_METRICS_ENABLED` | Boolean | `false` | Enable runtime metrics collection via StatsD. Maps to `c.runtime_metrics.enabled`. |
+| `DD_APM_TRACING_ENABLED` | Boolean | `true` | Enable APM tracing as a transport. When `false`, only one heartbeat trace per minute is sent; the service remains visible in Datadog for use with other products. |
+| `DD_INSTRUMENTATION_TELEMETRY_ENABLED` | Boolean | `true` | Allow the library to send internal telemetry to Datadog. Disabled by default in development environments. |
+
+---
+
+## OpenTelemetry
+
+These variables are used when the Datadog OpenTelemetry integration is active. See [OpenTelemetry](/configuration/opentelemetry).
+
+| Variable | Type | Default | Description |
+|---|---|---|---|
+| `DD_METRICS_OTEL_ENABLED` | Boolean | `false` | Enable OpenTelemetry metrics export through the Datadog Agent. |
+| `OTEL_EXPORTER_OTLP_METRICS_PROTOCOL` | String | `http/protobuf` | Protocol for OTLP metrics export. Only `http/protobuf` is currently supported. |
+| `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | String | Agent OTLP endpoint | Custom endpoint for OTLP metrics export. |
+| `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` | String | `delta` | Metric temporality: `delta` or `cumulative`. |
+| `OTEL_METRIC_EXPORT_INTERVAL` | Integer | `10000` | Export interval in milliseconds. |

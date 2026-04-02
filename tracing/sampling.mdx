@@ -1,0 +1,176 @@
+---
+title: 'Trace sampling'
+description: 'Control which traces are kept using head-based sampling, per-service rules, priority sampling, and remote configuration.'
+keywords: ['sampling', 'trace sampling', 'priority sampling', 'sample rate', 'sampling rules', 'ruby']
+---
+
+Sampling controls which traces are sent to Datadog. The `datadog` gem supports several complementary strategies that can be combined.
+
+For a complete reference of all ingestion mechanisms, see the [Datadog ingestion mechanisms documentation](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_mechanisms/?tab=ruby).
+
+## Sampling priority values
+
+Every trace carries a sampling priority that tells the Datadog Agent and backend whether to keep or discard it.
+
+| Constant | Value | Set by | Meaning |
+|----------|-------|--------|---------|
+| `Datadog::Tracing::Sampling::Ext::Priority::USER_REJECT` | `-1` | User | Explicitly reject the trace. The backend will not store it. |
+| `Datadog::Tracing::Sampling::Ext::Priority::AUTO_REJECT` | `0` | Sampler | Automatically rejected. The backend will not store it. |
+| `Datadog::Tracing::Sampling::Ext::Priority::AUTO_KEEP` | `1` | Sampler | Automatically kept. The backend will store it. |
+| `Datadog::Tracing::Sampling::Ext::Priority::USER_KEEP` | `2` | User | Explicitly kept. The backend will always store it. |
+
+User-set priorities (`USER_KEEP` / `USER_REJECT`) take precedence over automatic priorities (`AUTO_KEEP` / `AUTO_REJECT`).
+
+## Head-based sampling rate
+
+Set a global sampling rate for all traces. The value is a float between `0.0` (drop all) and `1.0` (keep all).
+
+<Tabs>
+  <Tab title="Code">
+    ```ruby
+    Datadog.configure do |c|
+      c.tracing.sampling.default_rate = 0.5  # keep 50% of traces
+    end
+    ```
+  </Tab>
+  <Tab title="Environment variable">
+    ```bash
+    DD_TRACE_SAMPLE_RATE=0.5
+    ```
+  </Tab>
+</Tabs>
+
+### Rate limit
+
+To prevent ingestion spikes from overwhelming the Agent, set a maximum number of traces per second:
+
+```ruby
+Datadog.configure do |c|
+  c.tracing.sampling.rate_limit = 100  # default: 100 per second
+end
+```
+
+Or via environment variable:
+
+```bash
+DD_TRACE_RATE_LIMIT=100
+```
+
+## Per-service sampling rules
+
+Use `tracing.sampling.rules` to define sampling rules matched against the local root span. Rules are evaluated in declaration order; only the first match applies. If no rule matches, `tracing.sampling.default_rate` is used.
+
+Each rule is a JSON object with a required `sample_rate` (float) and optional `name`, `service`, `resource`, and `tags` match criteria.
+
+<Tabs>
+  <Tab title="Code">
+    ```ruby
+    Datadog.configure do |c|
+      # 100% sampling for the payment-service
+      # 20% sampling for everything else
+      c.tracing.sampling.rules = '[
+        {"service": "payment-service", "sample_rate": 1.0},
+        {"sample_rate": 0.2}
+      ]'
+    end
+    ```
+  </Tab>
+  <Tab title="Environment variable">
+    ```bash
+    DD_TRACE_SAMPLING_RULES='[{"service":"payment-service","sample_rate":1.0},{"sample_rate":0.2}]'
+    ```
+  </Tab>
+</Tabs>
+
+Rules can match on any combination of `name`, `service`, `resource`, and `tags`. If all match criteria are absent, the rule applies to all traces.
+
+## Setting sampling priority programmatically
+
+Call `Datadog::Tracing.keep!` or `Datadog::Tracing.reject!` to force a sampling decision on the current active trace:
+
+```ruby
+# Keep the current trace regardless of configured sampling rates
+Datadog::Tracing.keep!
+
+# Drop the current trace
+Datadog::Tracing.reject!
+```
+
+Both methods are safe to call when no trace is active.
+
+To set the priority on a specific trace instance:
+
+```ruby
+trace = Datadog::Tracing.active_trace
+
+# Keep this trace
+trace.keep!
+
+# Reject this trace
+trace.reject!
+```
+
+<Warning>
+  Change sampling priority as early as possible. In a distributed context, if you change the priority after trace context has been propagated (for example after a fork or RPC call), different parts of the distributed trace may have different priorities, resulting in partially stored traces.
+</Warning>
+
+## Single span sampling
+
+Single span sampling lets you retain specific spans even when the trace they belong to is dropped by a trace-level sampling rule. This is useful for keeping high-value spans (for example, critical database calls) without keeping entire traces.
+
+```bash
+DD_SPAN_SAMPLING_RULES='[{"service":"my-service","name":"db.query","sample_rate":1.0,"max_per_second":50}]'
+```
+
+<Note>
+  Single span sampling can only keep spans; it cannot drop spans that would otherwise be kept.
+</Note>
+
+See the [Datadog Single Span Sampling documentation](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_mechanisms/?tab=ruby#single-spans) for full details.
+
+## Remote Configuration sampling
+
+When [Remote Configuration](https://docs.datadoghq.com/agent/remote_config) is enabled on the Datadog Agent, you can adjust sampling rates and rules dynamically from the Datadog UI without redeploying your application.
+
+Remote Configuration has the highest priority — settings configured remotely override `Datadog.configure` block settings and environment variables. See the [Additional Configuration reference](/configuration/options) for the full priority order.
+
+## Custom sampling
+
+When the built-in strategies do not meet your requirements, you can implement a fully custom sampler.
+
+<Warning>
+  Prefer [priority sampling](#setting-sampling-priority-programmatically) over custom sampling where possible. Custom application-side sampling that sets `trace.sampled = false` prevents post-ingestion sampling controls from working correctly and can make ingestion metrics inaccurate.
+</Warning>
+
+Create a class that responds to `sample!` and `sample_rate`:
+
+```ruby
+class CustomSampler
+  # @param [Datadog::Tracing::TraceOperation] trace
+  # @return [void]
+  def sample!(trace)
+    # Strategy 1: priority sampling (recommended)
+    # Keep the trace
+    trace.keep!
+    # Or drop the trace
+    # trace.reject!
+
+    # Strategy 2: flush control (use with caution)
+    # Flush the trace
+    # trace.sampled = true
+    # Do not flush the trace
+    # trace.sampled = false
+  end
+
+  # @param [Datadog::Tracing::TraceOperation] trace
+  # @return [Float, nil]
+  def sample_rate(trace)
+    # Return a float between 0.0 and 1.0, or nil if not applicable
+    nil
+  end
+end
+
+Datadog.configure do |c|
+  c.tracing.sampler = CustomSampler.new
+end
+```

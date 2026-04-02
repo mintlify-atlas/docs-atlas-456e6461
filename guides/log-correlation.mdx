@@ -1,0 +1,124 @@
+---
+title: "Log correlation"
+description: "Inject trace and span IDs into your Ruby application logs to correlate log lines with traces in Datadog."
+keywords: ["log correlation", "trace id", "span id", "rails logging", "lograge", "semantic_logger"]
+---
+
+Log correlation injects the active trace context into your log lines. This lets you navigate directly from a log entry to the corresponding trace in Datadog, and vice versa.
+
+When log correlation is enabled, each log message includes the following fields:
+
+| Field          | Description                                                                          |
+|----------------|--------------------------------------------------------------------------------------|
+| `dd.env`       | The application environment (e.g. `production`). Empty if not configured.            |
+| `dd.service`   | The application service name. Empty if not configured.                               |
+| `dd.version`   | The application version. Empty if not configured.                                    |
+| `dd.trace_id`  | The ID of the active trace. `0` when no trace is active.                             |
+| `dd.span_id`   | The ID of the active span. `0` when no trace is active.                              |
+
+<Tabs>
+  <Tab title="Rails (automatic)">
+    ## Automatic injection for Rails
+
+    For Rails applications using the default logger (`ActiveSupport::TaggedLogging`), `lograge`, or `semantic_logger`, trace correlation injection is enabled by default. No additional configuration is required.
+
+    To disable automatic injection, set the environment variable:
+
+    ```bash
+    DD_LOGS_INJECTION=false
+    ```
+
+    <Warning>
+      If you are using `lograge`, disable `ActiveSupport::TaggedLogging` to prevent plain-text
+      tagged logging output from polluting your log lines. In your Rails configuration, set:
+
+      ```ruby
+      config.logger = ActiveSupport::Logger.new(STDOUT)
+      config.active_job.logger = ActiveSupport::Logger.new(STDOUT)
+      ```
+
+      This is not necessary when using `semantic_logger`.
+    </Warning>
+  </Tab>
+  <Tab title="Ruby (manual)">
+    ## Manual injection for plain Ruby
+
+    For Ruby applications that do not use Rails, add a log formatter that calls `Datadog::Tracing.log_correlation` to include the correlation fields in each log message.
+
+    `Datadog::Tracing.log_correlation` returns a string in the format:
+
+    ```
+    dd.env=<ENV> dd.service=<SERVICE> dd.version=<VERSION> dd.trace_id=<TRACE_ID> dd.span_id=<SPAN_ID>
+    ```
+
+    If no trace is active and no environment or version is configured, it returns:
+
+    ```
+    dd.env= dd.service= dd.version= dd.trace_id=0 dd.span_id=0
+    ```
+
+    ### Example
+
+    ```ruby
+    require 'datadog'
+    require 'logger'
+
+    ENV['DD_ENV'] = 'production'
+    ENV['DD_SERVICE'] = 'billing-api'
+    ENV['DD_VERSION'] = '2.5.17'
+
+    logger = Logger.new(STDOUT)
+    logger.progname = 'my_app'
+    logger.formatter = proc do |severity, datetime, progname, msg|
+      "[#{datetime}][#{progname}][#{severity}][#{Datadog::Tracing.log_correlation}] #{msg}\n"
+    end
+
+    # When no trace is active
+    logger.warn('This is an untraced operation.')
+    # [2019-01-16 18:38:41 +0000][my_app][WARN][dd.env=production dd.service=billing-api dd.version=2.5.17 dd.trace_id=0 dd.span_id=0] This is an untraced operation.
+
+    # When a trace is active
+    Datadog::Tracing.trace('my.operation') { logger.warn('This is a traced operation.') }
+    # [2019-01-16 18:38:41 +0000][my_app][WARN][dd.env=production dd.service=billing-api dd.version=2.5.17 dd.trace_id=8545847825299552251 dd.span_id=3711755234730770098] This is a traced operation.
+    ```
+
+    ### Accessing individual correlation fields
+
+    If you need to access the correlation fields individually, use `Datadog::Tracing.correlation`:
+
+    ```ruby
+    correlation = Datadog::Tracing.correlation
+
+    correlation.env       # => "production"
+    correlation.service   # => "billing-api"
+    correlation.version   # => "2.5.17"
+    correlation.trace_id  # => "8545847825299552251"  (String in datadog 2.x)
+    correlation.span_id   # => "3711755234730770098"  (String in datadog 2.x)
+    ```
+
+    <Note>
+      In `datadog` 2.x, `trace_id` and `span_id` are returned as `String` values. In `ddtrace`
+      1.x they were `Integer`. If you are upgrading, verify that any log parsers or downstream
+      consumers are compatible with string IDs. See the [upgrade guide](/guides/upgrade-guide) for
+      details.
+    </Note>
+
+    ### Ensuring correct field ordering
+
+    To correlate with Datadog logging, the following fields must appear in the log message in this order:
+
+    1. `dd.env=<ENV>`
+    2. `dd.service=<SERVICE>`
+    3. `dd.version=<VERSION>`
+    4. `dd.trace_id=<TRACE_ID>`
+    5. `dd.span_id=<SPAN_ID>`
+
+    Omit any field for which the corresponding value is not configured (for example, omit `dd.env` if no environment is set).
+  </Tab>
+</Tabs>
+
+## Related
+
+- [Configuration options](/configuration/options) — `c.service`, `c.env`, `c.version`
+- [Environment variables](/configuration/environment-variables) — `DD_LOGS_INJECTION`, `DD_SERVICE`, `DD_ENV`, `DD_VERSION`
+- [Manual instrumentation](/tracing/manual-instrumentation) — creating spans and traces in plain Ruby

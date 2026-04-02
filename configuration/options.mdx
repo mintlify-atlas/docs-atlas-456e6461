@@ -1,0 +1,358 @@
+---
+title: "Configuration Options"
+description: "Complete reference for all Datadog Ruby client library configuration options, set via the Datadog.configure block."
+keywords: ["configuration", "settings", "ruby", "datadog", "tracing", "agent"]
+---
+
+Use the `Datadog.configure` block to configure the library in code. Options set here take precedence over environment variables.
+
+```ruby
+Datadog.configure do |c|
+  c.service = 'billing-api'
+  c.env     = 'production'
+  c.version = '1.3.0'
+
+  c.tracing.enabled = true
+  c.tracing.partial_flush.enabled = true
+end
+```
+
+Configuration is applied in order of priority (highest first):
+
+1. [Remote Configuration](https://docs.datadoghq.com/agent/remote_config)
+2. Options in `Datadog.configure`
+3. Environment variables
+
+If a higher-priority value is set for an option, lower-priority values have no effect.
+
+---
+
+## Core settings
+
+<ParamField path="c.service" type="string" default="Ruby filename">
+  The service name used to group related traces. Maps to the `DD_SERVICE` environment variable and the `service` unified service tag.
+
+  ```ruby
+  c.service = 'billing-api'
+  ```
+</ParamField>
+
+<ParamField path="c.env" type="string" default="nil">
+  The deployment environment (e.g. `production`, `staging`). Maps to `DD_ENV` and the `env` unified service tag. Set as a tag on all traces.
+
+  ```ruby
+  c.env = 'production'
+  ```
+</ParamField>
+
+<ParamField path="c.version" type="string" default="nil">
+  The application version (e.g. `2.5`, `202003181415`, `1.3-alpha`). Maps to `DD_VERSION` and the `version` unified service tag. Set as a tag on all traces.
+
+  ```ruby
+  c.version = '1.3-alpha'
+  ```
+</ParamField>
+
+<ParamField path="c.site" type="string" default="nil">
+  The Datadog site to send data to. Maps to `DD_SITE`. When `nil`, data is sent to the US site (`app.datadoghq.com`). Set this if your organization is on a different [Datadog site](https://docs.datadoghq.com/agent/troubleshooting/site/).
+
+  ```ruby
+  c.site = 'datadoghq.eu'
+  ```
+</ParamField>
+
+<ParamField path="c.tags" type="Hash" default="{}">
+  Global custom tags applied to all traces and profiles. Maps to `DD_TAGS` (comma-separated `key:value` pairs in the environment variable).
+
+  ```ruby
+  c.tags = { 'team' => 'payments', 'layer' => 'api' }
+  ```
+
+  If `c.env`, `c.service`, or `c.version` are set, they override any matching keys in `c.tags`.
+</ParamField>
+
+<ParamField path="c.time_now_provider" type="Proc" default="->{ Time.now }">
+  A callable that returns the current wall time. Useful when testing with time-manipulation libraries like Timecop.
+
+  ```ruby
+  # Allow Datadog to use real wall time while Timecop is active
+  c.time_now_provider = -> { Time.now_without_mock_time }
+  ```
+</ParamField>
+
+---
+
+## Agent connection
+
+<ParamField path="c.agent.host" type="string" default="127.0.0.1">
+  Hostname or IP address of the Datadog Agent. Maps to `DD_AGENT_HOST`.
+
+  ```ruby
+  c.agent.host = 'datadog-agent.internal'
+  ```
+</ParamField>
+
+<ParamField path="c.agent.port" type="integer" default="8126">
+  TCP port for the Agent's APM receiver. Maps to `DD_TRACE_AGENT_PORT`. Must match `receiver_port` / `DD_APM_RECEIVER_PORT` in the Agent configuration if that value is non-default.
+
+  ```ruby
+  c.agent.port = 8126
+  ```
+</ParamField>
+
+<ParamField path="c.agent.uds_path" type="string" default="nil">
+  Unix domain socket path for communicating with the Agent. When set, UDS is used instead of TCP. Can also be set via `DD_TRACE_AGENT_URL` with a `unix://` scheme. Defaults to `/var/run/datadog/apm.socket` when the socket file exists.
+
+  ```ruby
+  c.agent.uds_path = '/var/run/datadog/apm.socket'
+  ```
+</ParamField>
+
+<ParamField path="c.agent.timeout_seconds" type="integer" default="30 (HTTP) / 1 (UDS)">
+  Network timeout in seconds for Agent requests. Maps to `DD_TRACE_AGENT_TIMEOUT_SECONDS`.
+
+  ```ruby
+  c.agent.timeout_seconds = 10
+  ```
+</ParamField>
+
+<ParamField path="c.agent.use_ssl" type="boolean" default="false">
+  Enable TLS for the HTTP connection to the Agent. Only applies to HTTP transport (not UDS). Can be set via `DD_TRACE_AGENT_URL` with an `https://` scheme.
+
+  ```ruby
+  c.agent.use_ssl = true
+  ```
+</ParamField>
+
+---
+
+## Tracing
+
+<ParamField path="c.tracing.enabled" type="boolean" default="true">
+  Enable or disable trace collection and span generation. Maps to `DD_TRACE_ENABLED`. When `false`, instrumentation still runs but no traces are sent to the Agent.
+
+  ```ruby
+  c.tracing.enabled = false
+  ```
+</ParamField>
+
+<ParamField path="c.tracing.log_injection" type="boolean" default="true">
+  Automatically inject trace correlation IDs into Rails logs. Maps to `DD_LOGS_INJECTION`. Supports `ActiveSupport::TaggedLogging`, `lograge`, and `semantic_logger`. See [Log Correlation](/guides/log-correlation).
+
+  ```ruby
+  c.tracing.log_injection = true
+  ```
+</ParamField>
+
+<ParamField path="c.tracing.report_hostname" type="boolean" default="false">
+  Add the hostname as a tag on all traces. Maps to `DD_TRACE_REPORT_HOSTNAME`.
+
+  ```ruby
+  c.tracing.report_hostname = true
+  ```
+</ParamField>
+
+<ParamField path="c.tracing.header_tags" type="Array<String>" default="[]">
+  HTTP headers to record as span tags on incoming and outgoing requests. Maps to `DD_TRACE_HEADER_TAGS`.
+
+  ```ruby
+  c.tracing.header_tags = ['X-Request-ID', 'X-Forwarded-For']
+  ```
+</ParamField>
+
+<ParamField path="c.tracing.baggage_tag_keys" type="Array<String>" default='["user.id", "session.id", "account.id"]'>
+  Baggage keys to convert into span tags with a `baggage.` prefix. Maps to `DD_TRACE_BAGGAGE_TAG_KEYS`. Use `"*"` to convert all baggage keys, or `""` to disable conversion.
+
+  ```ruby
+  c.tracing.baggage_tag_keys = ['user.id', 'tenant.id']
+  ```
+</ParamField>
+
+### Partial flushing
+
+Partial flushing submits completed portions of a trace before the entire trace is finished. Useful for long-running jobs with many spans.
+
+<ParamField path="c.tracing.partial_flush.enabled" type="boolean" default="false">
+  Enable partial trace flushing.
+
+  ```ruby
+  c.tracing.partial_flush.enabled = true
+  ```
+</ParamField>
+
+<ParamField path="c.tracing.partial_flush.min_spans_threshold" type="integer" default="500">
+  Minimum number of finished spans in an unfinished trace before partial flushing is triggered.
+
+  ```ruby
+  c.tracing.partial_flush.min_spans_threshold = 200
+  ```
+</ParamField>
+
+### Sampling
+
+<ParamField path="c.tracing.sampling.default_rate" type="float" default="nil">
+  Default sampling rate between `0.0` (0%) and `1.0` (100%). Maps to `DD_TRACE_SAMPLE_RATE`. When `nil`, the tracer uses an automatic strategy that prioritizes important traces (errors, novel resources).
+
+  ```ruby
+  c.tracing.sampling.default_rate = 0.5
+  ```
+</ParamField>
+
+<ParamField path="c.tracing.sampling.rate_limit" type="integer" default="100">
+  Maximum number of traces sampled per second. Maps to `DD_TRACE_RATE_LIMIT`. Prevents ingestion overages during traffic spikes.
+
+  ```ruby
+  c.tracing.sampling.rate_limit = 50
+  ```
+</ParamField>
+
+<ParamField path="c.tracing.sampling.rules" type="string" default="nil">
+  Trace-level sampling rules as a JSON string. Maps to `DD_TRACE_SAMPLING_RULES`. Each rule is an object with `sample_rate` (float, required) and optional `name`, `service`, `resource`, and `tags` fields. Rules are evaluated in order; the first match applies.
+
+  ```ruby
+  c.tracing.sampling.rules = '[{"service":"payment","sample_rate":1.0},{"sample_rate":0.1}]'
+  ```
+</ParamField>
+
+See [Sampling](/tracing/sampling) for the full sampling reference.
+
+### Distributed tracing propagation
+
+<ParamField path="c.tracing.propagation_style_extract" type="Array<String>" default='["datadog", "tracecontext", "baggage"]'>
+  Ordered list of propagation formats to try when extracting distributed context from incoming requests. Maps to `DD_TRACE_PROPAGATION_STYLE_EXTRACT`. Supported values: `datadog`, `tracecontext`, `b3multi`, `b3`, `baggage`, `none`. Baggage is always extracted in addition to any matched format.
+
+  ```ruby
+  c.tracing.propagation_style_extract = ['tracecontext', 'datadog']
+  ```
+</ParamField>
+
+<ParamField path="c.tracing.propagation_style_inject" type="Array<String>" default='["datadog", "tracecontext", "baggage"]'>
+  List of propagation formats to inject into outgoing requests. Maps to `DD_TRACE_PROPAGATION_STYLE_INJECT`. All listed formats are injected simultaneously.
+
+  ```ruby
+  c.tracing.propagation_style_inject = ['tracecontext', 'datadog']
+  ```
+</ParamField>
+
+<ParamField path="c.tracing.propagation_style" type="Array<String>" default="nil">
+  Shorthand to set both extract and inject styles to the same value. Maps to `DD_TRACE_PROPAGATION_STYLE`. Overridden by the more specific `propagation_style_extract` and `propagation_style_inject`.
+
+  ```ruby
+  c.tracing.propagation_style = ['tracecontext']
+  ```
+</ParamField>
+
+See [Distributed Tracing](/tracing/distributed-tracing) for more details.
+
+---
+
+## Runtime metrics
+
+[Runtime metrics](https://docs.datadoghq.com/tracing/runtime_metrics/) are StatsD metrics collected by the tracer to provide additional application performance insights.
+
+<ParamField path="c.runtime_metrics.enabled" type="boolean" default="false">
+  Enable runtime metrics collection. Maps to `DD_RUNTIME_METRICS_ENABLED`.
+
+  ```ruby
+  c.runtime_metrics.enabled = true
+  ```
+</ParamField>
+
+<ParamField path="c.runtime_metrics.statsd" type="Datadog::Statsd" default="nil">
+  A custom `Datadog::Statsd` instance for publishing runtime metrics. When `nil`, a new instance with default Agent configuration is created automatically.
+
+  ```ruby
+  require 'datadog/statsd'
+  c.runtime_metrics.statsd = Datadog::Statsd.new('localhost', 8125)
+  ```
+</ParamField>
+
+---
+
+## Logging and diagnostics
+
+<ParamField path="c.logger.instance" type="Logger" default="Ruby Logger (STDOUT)">
+  Override the internal Datadog logger with a custom logger that implements the standard Ruby `Logger` interface.
+
+  ```ruby
+  c.logger.instance = Logger.new('datadog.log')
+  ```
+</ParamField>
+
+<ParamField path="c.logger.level" type="Logger::Severity" default="Logger::INFO">
+  Log level for the internal Datadog logger.
+
+  ```ruby
+  c.logger.level = ::Logger::WARN
+  ```
+</ParamField>
+
+<ParamField path="c.diagnostics.debug" type="boolean" default="false">
+  Enable debug mode, which prints verbose logs about all tracing activity. Maps to `DD_TRACE_DEBUG`.
+
+  <Warning>Do not enable debug mode in production. It is extremely verbose under load and may expose sensitive data in logs.</Warning>
+
+  ```ruby
+  c.diagnostics.debug = true
+  ```
+</ParamField>
+
+<ParamField path="c.diagnostics.startup_logs.enabled" type="boolean" default="nil">
+  Print a tracing state report at application startup. Maps to `DD_TRACE_STARTUP_LOGS`. When `nil`, startup logs are enabled automatically in non-development environments.
+
+  ```ruby
+  c.diagnostics.startup_logs.enabled = true
+  ```
+</ParamField>
+
+---
+
+## Product enable flags
+
+<ParamField path="c.profiling.enabled" type="boolean" default="false">
+  Enable the [Continuous Profiler](/products/profiling). Maps to `DD_PROFILING_ENABLED`.
+
+  ```ruby
+  c.profiling.enabled = true
+  ```
+</ParamField>
+
+<ParamField path="c.appsec.enabled" type="boolean" default="false">
+  Enable [App & API Protection](/products/appsec) (formerly AppSec). Maps to `DD_APPSEC_ENABLED`.
+
+  ```ruby
+  c.appsec.enabled = true
+  ```
+</ParamField>
+
+<ParamField path="c.dynamic_instrumentation.enabled" type="boolean" default="false">
+  Enable [Dynamic Instrumentation](/products/dynamic-instrumentation) (Live Debugger). Maps to `DD_DYNAMIC_INSTRUMENTATION_ENABLED`.
+
+  ```ruby
+  c.dynamic_instrumentation.enabled = true
+  ```
+</ParamField>
+
+<ParamField path="c.data_streams.enabled" type="boolean" default="false">
+  Enable [Data Streams Monitoring](/products/data-streams). Maps to `DD_DATA_STREAMS_ENABLED`.
+
+  ```ruby
+  c.data_streams.enabled = true
+  ```
+</ParamField>
+
+---
+
+## Integration instrumentation
+
+Individual library integrations are enabled inside `Datadog.configure` using `c.tracing.instrument`. Each integration supports an `enabled` option and additional integration-specific options.
+
+```ruby
+Datadog.configure do |c|
+  c.tracing.instrument :rails
+  c.tracing.instrument :redis, service_name: 'cache'
+  c.tracing.instrument :faraday, split_by_domain: true
+end
+```
+
+See [Integrations](/tracing/integrations) for the full list of supported libraries and their options.

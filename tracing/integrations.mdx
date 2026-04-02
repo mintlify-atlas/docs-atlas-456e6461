@@ -1,0 +1,626 @@
+---
+title: 'Integration instrumentation'
+description: 'Enable and configure automatic tracing for popular Ruby libraries and frameworks using Datadog.configure.'
+keywords: ['integrations', 'instrumentation', 'rails', 'sinatra', 'redis', 'sidekiq', 'faraday', 'grpc', 'graphql']
+---
+
+Many popular Ruby libraries and frameworks can be automatically instrumented. Enable them through the `Datadog.configure` block:
+
+```ruby
+Datadog.configure do |c|
+  c.tracing.instrument :integration_name, **options
+end
+```
+
+Each integration accepts keyword arguments for integration-specific configuration. All integrations accept an `enabled` option that corresponds to an environment variable following the pattern `DD_TRACE_<INTEGRATION_NAME>_ENABLED`.
+
+For a full list of supported library versions, see the [compatibility guide](/guides/compatibility).
+
+<Note>
+  When using `require 'datadog/auto_instrument'` in a Rails application, all supported integrations are activated automatically before `config/initializers/*.rb` files are loaded. Use environment variables (not the initializer) for options that affect patching behavior. See the [auto-instrumentation guide](/configuration/auto-instrumentation) for details.
+</Note>
+
+## Integrations
+
+<AccordionGroup>
+
+<Accordion title="Rails">
+
+The Rails integration traces requests, database calls, template rendering, and cache operations via the Active Support Notification API.
+
+```ruby
+# config/initializers/datadog.rb
+require 'datadog'
+
+Datadog.configure do |c|
+  c.tracing.instrument :rails, **options
+end
+```
+
+| Key | Env Var | Type | Description | Default |
+|-----|---------|------|-------------|---------|
+| `enabled` | `DD_TRACE_RAILS_ENABLED` | `Bool` | Whether the integration should create spans. | `true` |
+| `distributed_tracing` | `DD_TRACE_RAILS_DISTRIBUTED_TRACING` | `Bool` | Connects this service trace to a trace from another service when tracing headers are received. | `true` |
+| `request_queuing` | | `Bool` | Tracks HTTP request time spent in the frontend server queue. See [HTTP request queuing](/tracing/distributed-tracing#http-request-queuing). | `false` |
+| `middleware` | | `Bool` | Adds the trace middleware to the Rails application. Set to `false` to prevent the middleware from loading. | `true` |
+| `middleware_names` | | `Bool` | Enables short-circuited middleware requests to display the middleware name as the resource for the trace. | `false` |
+| `service_name` | | `String` | Service name used when tracing application requests at the Rack level. | `'<app_name>'` (inferred from your Rails application namespace) |
+| `template_base_path` | | `String` | Used when the template name is parsed. Change this if your templates are not in the `views/` folder. | `'views/'` |
+
+**Supported versions**
+
+| MRI | JRuby | Rails |
+|-----|-------|-------|
+| 2.5 | | 4.2–6.1 |
+| 2.6–2.7 | 9.2–9.3 | 5.0–6.1 |
+| 3.0–3.1 | 9.4 | 6.1–7.1 |
+| 3.2–4.0 | | 6.1–8.1 |
+
+</Accordion>
+
+<Accordion title="Sinatra">
+
+The Sinatra integration traces requests and template rendering.
+
+Import `datadog` and call `instrument :sinatra` **after** requiring `sinatra` or `sinatra/base`, and **before** defining your routes.
+
+```ruby
+require 'sinatra'
+require 'datadog'
+
+Datadog.configure do |c|
+  c.tracing.instrument :sinatra, **options
+end
+
+get '/' do
+  'Hello world!'
+end
+```
+
+For modular applications:
+
+```ruby
+require 'sinatra/base'
+require 'datadog'
+
+Datadog.configure do |c|
+  c.tracing.instrument :sinatra, **options
+end
+
+class App < Sinatra::Base
+  get '/' do
+    'Hello world!'
+  end
+end
+```
+
+| Key | Env Var | Type | Description | Default |
+|-----|---------|------|-------------|---------|
+| `enabled` | `DD_TRACE_SINATRA_ENABLED` | `Bool` | Whether the integration should create spans. | `true` |
+| `distributed_tracing` | `DD_TRACE_SINATRA_DISTRIBUTED_TRACING` | `Bool` | Connects this service trace to a trace from another service when tracing headers are received. | `true` |
+| `headers` | | `Hash` | HTTP request or response headers to add as span tags. Accepts `request` and `response` keys with Array values. | `{ response: ['Content-Type', 'X-Request-ID'] }` |
+| `resource_script_names` | | `Bool` | Prepend resource names with the script name. | `false` |
+
+</Accordion>
+
+<Accordion title="Rack">
+
+The Rack integration provides a middleware that traces all requests before they reach the underlying framework.
+
+For Rails and Sinatra, Rack instrumentation is activated automatically. For plain Rack applications, enable it in `config.ru`:
+
+```ruby
+# config.ru
+require 'datadog'
+
+Datadog.configure do |c|
+  c.tracing.instrument :rack, **options
+end
+
+use Datadog::Tracing::Contrib::Rack::TraceMiddleware
+
+app = proc do |env|
+  [200, { 'Content-Type' => 'text/plain' }, ['OK']]
+end
+
+run app
+```
+
+| Key | Env Var | Type | Description | Default |
+|-----|---------|------|-------------|---------|
+| `enabled` | `DD_TRACE_RACK_ENABLED` | `Bool` | Whether the integration should create spans. | `true` |
+| `distributed_tracing` | `DD_TRACE_RACK_DISTRIBUTED_TRACING` | `Bool` | Connects this service trace to a trace from another service when tracing headers are received. | `true` |
+| `headers` | | `Hash` | HTTP request or response headers to add as span tags. | `{ response: ['Content-Type', 'X-Request-ID'] }` |
+| `middleware_names` | | `Bool` | Use the last executed middleware class as the resource name for the `rack` span. Requires `application` option. | `false` |
+| `application` | | `Rack Application` | Your Rack application. Required for `middleware_names`. | `nil` |
+| `quantize` | | `Hash` | Options for URL quantization (`:query`, `:fragment`, `:base`). | `{}` |
+| `request_queuing` | | `Bool` | Tracks HTTP request time spent in the frontend server queue. | `false` |
+| `web_service_name` | | `String` | Service name for frontend server request queuing spans. | `'web-server'` |
+
+**URL quantization examples**
+
+```ruby
+Datadog.configure do |c|
+  # Show URL base (scheme, host, port)
+  c.tracing.instrument :rack, quantize: { base: :show }
+
+  # Show specific query parameter values
+  c.tracing.instrument :rack, quantize: { query: { show: ['category_id'] } }
+
+  # Remove the query string entirely
+  c.tracing.instrument :rack, quantize: { query: { exclude: :all } }
+
+  # Obfuscate sensitive query parameters
+  c.tracing.instrument :rack, quantize: { query: { obfuscate: {} } }
+end
+```
+
+</Accordion>
+
+<Accordion title="Sidekiq">
+
+The Sidekiq integration is a client-side and server-side middleware that traces job queuing and execution.
+
+```ruby
+require 'datadog'
+
+Datadog.configure do |c|
+  c.tracing.instrument :sidekiq, **options
+end
+```
+
+| Key | Env Var | Type | Description | Default |
+|-----|---------|------|-------------|---------|
+| `enabled` | `DD_TRACE_SIDEKIQ_ENABLED` | `Bool` | Whether the integration should create spans. | `true` |
+| `distributed_tracing` | `DD_TRACE_SIDEKIQ_DISTRIBUTED_TRACING` | `Bool` | Creates a parent-child relationship between the `sidekiq.push` span and the `sidekiq.job` span. | `false` |
+| `on_error` | | `Proc` | Custom error handler invoked when a job raises an error. Receives `span` and `error`. | `proc { \|span, error\| span.set_error(error) unless span.nil? }` |
+| `quantize` | | `Hash` | Options for quantization of job arguments. | `{}` |
+
+<Warning>
+  Enabling `distributed_tracing` for asynchronous processing can significantly change your trace graph for long-running jobs, retried jobs, and jobs scheduled far into the future. Review your traces after enabling this feature.
+</Warning>
+
+</Accordion>
+
+<Accordion title="Active Record">
+
+The Active Record integration traces SQL queries. It is typically set up as part of Rails, but can also be used standalone.
+
+```ruby
+require 'active_record'
+require 'datadog'
+
+Datadog.configure do |c|
+  c.tracing.instrument :active_record, **options
+end
+```
+
+| Key | Env Var | Type | Description | Default |
+|-----|---------|------|-------------|---------|
+| `enabled` | `DD_TRACE_ACTIVE_RECORD_ENABLED` | `Bool` | Whether the integration should create spans. | `true` |
+| `service_name` | | `String` | Service name for SQL query instrumentation. Instantiation instrumentation always uses the application service name. | Name of database adapter (e.g. `'mysql2'`) |
+
+**Per-database configuration**
+
+Use the `describes` option to configure trace settings per database connection:
+
+```ruby
+Datadog.configure do |c|
+  # Match by Rails database symbol
+  c.tracing.instrument :active_record, describes: :secondary_database, service_name: 'secondary-db'
+
+  # Match by connection string
+  c.tracing.instrument :active_record,
+    describes: 'mysql2://root@127.0.0.1:3306/mysql',
+    service_name: 'secondary-db'
+
+  # Match by connection hash (partial matching supported)
+  c.tracing.instrument :active_record,
+    describes: { adapter: 'mysql2', database: 'reports' },
+    service_name: 'reports-db'
+end
+```
+
+When multiple `describes` configurations match a connection, the latest matching rule is applied.
+
+</Accordion>
+
+<Accordion title="Redis">
+
+The Redis integration traces simple commands and pipelines.
+
+```ruby
+require 'redis'
+require 'datadog'
+
+Datadog.configure do |c|
+  c.tracing.instrument :redis, **options
+end
+
+redis = Redis.new
+redis.set 'foo', 'bar'
+```
+
+| Key | Env Var | Type | Description | Default |
+|-----|---------|------|-------------|---------|
+| `enabled` | `DD_TRACE_REDIS_ENABLED` | `Bool` | Whether the integration should create spans. | `true` |
+| `service_name` | `DD_TRACE_REDIS_SERVICE_NAME` | `String` | Service name for the `redis` instrumentation. | `'redis'` |
+| `peer_service` | `DD_TRACE_REDIS_PEER_SERVICE` | `String` | Name of the external service the application connects to. | `nil` |
+| `command_args` | `DD_REDIS_COMMAND_ARGS` | `Bool` | Include command arguments in the resource name and tag. When `false`, only the command name is shown. | `false` |
+
+**Per-instance configuration (Redis >= 5)**
+
+```ruby
+customer_cache = Redis.new(custom: { datadog: { service_name: 'customer-cache' } })
+invoice_cache  = Redis.new(custom: { datadog: { service_name: 'invoice-cache' } })
+```
+
+**Per-connection configuration using `describes`**
+
+```ruby
+Datadog.configure do |c|
+  c.tracing.instrument :redis, service_name: 'redis-default'
+  c.tracing.instrument :redis, describes: 'redis://127.0.0.1:6379/0', service_name: 'redis-primary'
+  c.tracing.instrument :redis, describes: { host: ENV['SIDEKIQ_CACHE_HOST'] }, service_name: 'redis-sidekiq'
+end
+```
+
+</Accordion>
+
+<Accordion title="Faraday">
+
+The Faraday integration traces HTTP requests through Faraday connections.
+
+```ruby
+require 'faraday'
+require 'datadog'
+
+Datadog.configure do |c|
+  c.tracing.instrument :faraday, **options
+end
+
+# Per-connection configuration using middleware
+connection = Faraday.new('https://example.com') do |builder|
+  builder.use(:datadog_tracing, **options)
+  builder.adapter Faraday.default_adapter
+end
+
+connection.get('/foo')
+```
+
+| Key | Env Var | Type | Description | Default |
+|-----|---------|------|-------------|---------|
+| `enabled` | `DD_TRACE_FARADAY_ENABLED` | `Bool` | Whether the integration should create spans. | `true` |
+| `service_name` | `DD_TRACE_FARADAY_SERVICE_NAME` | `String` | Service name for `faraday` instrumentation. | `'faraday'` |
+| `peer_service` | `DD_TRACE_FARADAY_PEER_SERVICE` | `String` | Name of the external service the application connects to. | `nil` |
+| `distributed_tracing` | `DD_TRACE_FARADAY_DISTRIBUTED_TRACING` | `Bool` | Enables distributed tracing. | `true` |
+| `split_by_domain` | | `Bool` | Uses the request domain as the service name. | `false` |
+| `on_error` | | `Proc` | Custom error handler invoked on request error. Receives `span` and `error`. | `proc { \|span, error\| span.set_error(error) unless span.nil? }` |
+| `error_status_codes` | `DD_TRACE_FARADAY_ERROR_STATUS_CODES` | `Array`\|`Range` | HTTP status codes treated as errors. | `400...600` |
+
+</Accordion>
+
+<Accordion title="Net/HTTP">
+
+The Net/HTTP integration traces any HTTP call using Ruby's standard library `Net::HTTP` module.
+
+```ruby
+require 'net/http'
+require 'datadog'
+
+Datadog.configure do |c|
+  c.tracing.instrument :http, **options
+
+  # Use a different service name for hostnames matching a regex
+  c.tracing.instrument :http, describes: /user-[^.]+\.example\.com/ do |http|
+    http.service_name = 'user.example.com'
+    http.split_by_domain = false
+  end
+end
+
+Net::HTTP.start('127.0.0.1', 8080) do |http|
+  request = Net::HTTP::Get.new '/index'
+  response = http.request(request)
+end
+```
+
+To configure an individual connection object:
+
+```ruby
+client = Net::HTTP.new(host, port)
+Datadog.configure_onto(client, **options)
+```
+
+| Key | Env Var | Type | Description | Default |
+|-----|---------|------|-------------|---------|
+| `enabled` | `DD_TRACE_HTTP_ENABLED` | `Bool` | Whether the integration should create spans. | `true` |
+| `service_name` | `DD_TRACE_NET_HTTP_SERVICE_NAME` | `String` | Service name for `net/http` instrumentation. | `'net/http'` |
+| `peer_service` | `DD_TRACE_NET_HTTP_PEER_SERVICE` | `String` | Name of the external service the application connects to. | `nil` |
+| `distributed_tracing` | `DD_TRACE_HTTP_DISTRIBUTED_TRACING` | `Bool` | Enables distributed tracing. | `true` |
+| `split_by_domain` | | `Bool` | Uses the request domain as the service name. | `false` |
+| `error_status_codes` | `DD_TRACE_HTTP_ERROR_STATUS_CODES` | `Array`\|`Range` | HTTP status codes treated as errors. | `400...600` |
+
+</Accordion>
+
+<Accordion title="gRPC">
+
+The gRPC integration adds client and server interceptors that trace remote procedure calls and share trace context between services.
+
+```ruby
+require 'grpc'
+require 'datadog'
+
+Datadog.configure do |c|
+  c.tracing.instrument :grpc, **options
+end
+
+# Server side
+server = GRPC::RpcServer.new
+server.add_http2_port('localhost:50051', :this_port_is_insecure)
+server.handle(Demo)
+server.run_till_terminated
+
+# Client side
+client = Demo.rpc_stub_class.new('localhost:50051', :this_channel_is_insecure)
+client.my_endpoint(DemoMessage.new(contents: 'hello!'))
+```
+
+| Key | Env Var | Type | Description | Default |
+|-----|---------|------|-------------|---------|
+| `enabled` | `DD_TRACE_GRPC_ENABLED` | `Bool` | Whether the integration should create spans. | `true` |
+| `service_name` | `DD_TRACE_GRPC_SERVICE_NAME` | `String` | Service name for `grpc` instrumentation. | `'grpc'` |
+| `peer_service` | `DD_TRACE_GRPC_PEER_SERVICE` | `String` | Name of the external service the application connects to. | `nil` |
+| `distributed_tracing` | `DD_TRACE_GRPC_DISTRIBUTED_TRACING` | `Bool` | Enables distributed tracing. | `true` |
+| `on_error` | | `Proc` | Custom error handler. Receives `span` and `error`. | `proc { \|span, error\| span.set_error(error) unless span.nil? }` |
+
+**Per-client configuration**
+
+```ruby
+configured_interceptor = Datadog::Tracing::Contrib::GRPC::DatadogInterceptor::Client.new do |c|
+  c.service_name = 'alternate-service'
+end
+
+alternate_client = Demo::Echo::Service.rpc_stub_class.new(
+  'localhost:50052',
+  :this_channel_is_insecure,
+  interceptors: [configured_interceptor]
+)
+```
+
+</Accordion>
+
+<Accordion title="GraphQL">
+
+The GraphQL integration traces query execution.
+
+```ruby
+# For graphql >= v2.2 (recommended)
+Datadog.configure do |c|
+  c.tracing.instrument :graphql, error_tracking: true, with_unified_tracer: true, **options
+end
+
+# For graphql < v2.2
+Datadog.configure do |c|
+  c.tracing.instrument :graphql, error_tracking: true, **options
+end
+```
+
+| Key | Env Var | Type | Description | Default |
+|-----|---------|------|-------------|---------|
+| `enabled` | `DD_TRACE_GRAPHQL_ENABLED` | `Bool` | Whether the integration should create spans. | `true` |
+| `schemas` | | `Array` | Array of `GraphQL::Schema` objects to trace. If empty, all schemas are traced. | `[]` |
+| `with_unified_tracer` | `DD_TRACE_GRAPHQL_WITH_UNIFIED_TRACER` | `Bool` | Use `UnifiedTrace` for `graphql >= v2.2`, enabling Endpoint Observability support. For auto-instrumented applications, use the environment variable. | `false` |
+| `service_name` | | `String` | Service name for GraphQL instrumentation. | `'ruby-graphql'` |
+| `error_extensions` | `DD_TRACE_GRAPHQL_ERROR_EXTENSIONS` | `Array` | Extension keys to include in span events for errored queries. | `[]` |
+| `error_tracking` | `DD_TRACE_GRAPHQL_ERROR_TRACKING` | `Bool` | Surface GraphQL errors in Error Tracking. | `false` |
+
+<Warning>
+  When using auto-instrumentation with a Rails application, you **must** set `DD_TRACE_GRAPHQL_WITH_UNIFIED_TRACER=1` as an environment variable (not in the initializer) to enable the unified tracer.
+</Warning>
+
+**Per-schema configuration**
+
+```ruby
+# graphql >= v2.2
+class YourSchema < GraphQL::Schema
+  trace_with Datadog::Tracing::Contrib::GraphQL::UnifiedTrace
+end
+
+# graphql < v2.2
+class YourSchema < GraphQL::Schema
+  trace_with GraphQL::Tracing::DataDogTrace
+end
+```
+
+Do not call `c.tracing.instrument :graphql` if you configure schemas manually, as this would result in double tracing.
+
+</Accordion>
+
+<Accordion title="Elasticsearch">
+
+The Elasticsearch integration traces every call to `perform_request` on the `Client` object.
+
+```ruby
+require 'elasticsearch/transport'
+require 'datadog'
+
+Datadog.configure do |c|
+  c.tracing.instrument :elasticsearch, **options
+end
+
+client = Elasticsearch::Client.new url: 'http://127.0.0.1:9200'
+response = client.perform_request 'GET', '_cluster/health'
+
+# Override configuration for a specific client instance
+Datadog.configure_onto(client.transport, **options)
+```
+
+| Key | Env Var | Type | Description | Default |
+|-----|---------|------|-------------|---------|
+| `enabled` | `DD_TRACE_ELASTICSEARCH_ENABLED` | `Bool` | Whether the integration should create spans. | `true` |
+| `service_name` | `DD_TRACE_ELASTICSEARCH_SERVICE_NAME` | `String` | Service name for `elasticsearch` instrumentation. | `'elasticsearch'` |
+| `peer_service` | `DD_TRACE_ELASTICSEARCH_PEER_SERVICE` | `String` | Name of the external service the application connects to. | `nil` |
+| `quantize` | | `Hash` | Options for quantization. Include `:show` with an Array of keys to not quantize, or `:exclude` to remove keys entirely. | `{}` |
+| `on_error` | | `Proc` | Custom error handler. Receives `span` and `error`. | `proc { \|span, error\| span.set_error(error) unless span.nil? }` |
+
+</Accordion>
+
+<Accordion title="MongoDB">
+
+The MongoDB integration traces any `Command` sent from the MongoDB Ruby Driver to a MongoDB cluster. ODMs such as Mongoid are automatically instrumented if they use the official Ruby driver.
+
+```ruby
+require 'mongo'
+require 'datadog'
+
+Datadog.configure do |c|
+  c.tracing.instrument :mongo, json_command: true, **options
+end
+
+client = Mongo::Client.new(['127.0.0.1:27017'], database: 'artists')
+collection = client[:people]
+collection.insert_one({ name: 'Steve' })
+
+# Override configuration for a specific client instance
+Datadog.configure_onto(client, **options)
+```
+
+| Key | Env Var | Type | Description | Default |
+|-----|---------|------|-------------|---------|
+| `enabled` | `DD_TRACE_MONGO_ENABLED` | `Bool` | Whether the integration should create spans. | `true` |
+| `service_name` | `DD_TRACE_MONGO_SERVICE_NAME` | `String` | Service name for `mongo` instrumentation. | `'mongodb'` |
+| `peer_service` | `DD_TRACE_MONGO_PEER_SERVICE` | `String` | Name of the external service the application connects to. | `nil` |
+| `quantize` | | `Hash` | Options for quantization. | `{ show: [:collection, :database, :operation] }` |
+| `json_command` | `DD_TRACE_MONGO_JSON_COMMAND` | `Bool` | Serialize the MongoDB command as JSON for full introspection in the Datadog app. Recommended. | `false` |
+
+**Per-connection configuration**
+
+```ruby
+Datadog.configure do |c|
+  c.tracing.instrument :mongo, describes: '127.0.0.1:27017', service_name: 'mongo-primary'
+  c.tracing.instrument :mongo, describes: /localhost.*/, service_name: 'mongo-secondary'
+end
+```
+
+</Accordion>
+
+<Accordion title="MySQL2">
+
+The MySQL2 integration traces SQL commands sent through the `mysql2` gem.
+
+```ruby
+require 'mysql2'
+require 'datadog'
+
+Datadog.configure do |c|
+  c.tracing.instrument :mysql2, **options
+end
+
+client = Mysql2::Client.new(host: 'localhost', username: 'root')
+client.query("SELECT * FROM users WHERE group='x'")
+```
+
+| Key | Env Var | Type | Description | Default |
+|-----|---------|------|-------------|---------|
+| `enabled` | `DD_TRACE_MYSQL2_ENABLED` | `Bool` | Whether the integration should create spans. | `true` |
+| `service_name` | `DD_TRACE_MYSQL2_SERVICE_NAME` | `String` | Service name for `mysql2` instrumentation. | `'mysql2'` |
+| `peer_service` | `DD_TRACE_MYSQL2_PEER_SERVICE` | `String` | Name of the external service the application connects to. | `nil` |
+| `comment_propagation` | `DD_DBM_PROPAGATION_MODE` | `String` | SQL comment propagation mode for database monitoring: `disabled`, `service`, or `full`. | `'disabled'` |
+| `append_comment` | | `Bool` | Append the SQL comment propagation to the query string (prepend if `false`). | `false` |
+| `on_error` | | `Proc` | Custom error handler. Receives `span` and `error`. | `proc { \|span, error\| span.set_error(error) unless span.nil? }` |
+
+<Warning>
+  Enabling SQL comment propagation (`service` or `full` mode) may store potentially sensitive data such as service names in your databases.
+</Warning>
+
+</Accordion>
+
+<Accordion title="PostgreSQL (pg)">
+
+The PostgreSQL integration traces SQL commands sent through the `pg` gem, including `exec`, `exec_params`, `exec_prepared`, and their `async_` and `sync_` variants.
+
+```ruby
+require 'pg'
+require 'datadog'
+
+Datadog.configure do |c|
+  c.tracing.instrument :pg, **options
+end
+```
+
+| Key | Env Var | Type | Description | Default |
+|-----|---------|------|-------------|---------|
+| `enabled` | `DD_TRACE_PG_ENABLED` | `Bool` | Whether the integration should create spans. | `true` |
+| `service_name` | `DD_TRACE_PG_SERVICE_NAME` | `String` | Service name for `pg` instrumentation. | `'pg'` |
+| `peer_service` | `DD_TRACE_PG_PEER_SERVICE` | `String` | Name of the external service the application connects to. | `nil` |
+| `comment_propagation` | `DD_DBM_PROPAGATION_MODE` | `String` | SQL comment propagation mode for database monitoring: `disabled`, `service`, or `full`. | `'disabled'` |
+| `append_comment` | | `Bool` | Append the SQL comment propagation to the query string (prepend if `false`). | `false` |
+| `on_error` | | `Proc` | Custom error handler. Receives `span` and `error`. | `proc { \|span, error\| span.set_error(error) unless span.nil? }` |
+
+</Accordion>
+
+<Accordion title="AWS">
+
+The AWS integration traces every API call to AWS services (S3, ElastiCache, SQS, etc.).
+
+```ruby
+require 'aws-sdk'
+require 'datadog'
+
+Datadog.configure do |c|
+  c.tracing.instrument :aws, **options
+end
+
+Aws::S3::Client.new.list_buckets
+```
+
+| Key | Env Var | Type | Description | Default |
+|-----|---------|------|-------------|---------|
+| `enabled` | `DD_TRACE_AWS_ENABLED` | `Bool` | Whether the integration should create spans. | `true` |
+| `service_name` | `DD_TRACE_AWS_SERVICE_NAME` | `String` | Service name for `aws` instrumentation. | `'aws'` |
+| `peer_service` | `DD_TRACE_AWS_PEER_SERVICE` | `String` | Name of the external service the application connects to. | `nil` |
+
+</Accordion>
+
+</AccordionGroup>
+
+## Additional integrations
+
+The following integrations are supported but not covered above. Each is enabled with `c.tracing.instrument :name`. See the [compatibility guide](/guides/compatibility) for supported versions.
+
+| Integration | Instrument key | Notes |
+|-------------|---------------|-------|
+| Action Cable | `:action_cable` | Traces broadcast messages and channel actions. |
+| Action Mailer | `:action_mailer` | Traces Rails ActionMailer actions. |
+| Action Pack | `:action_pack` | Traces Action Pack (usually via Rails). |
+| Action View | `:action_view` | Traces template rendering (usually via Rails). |
+| Active Job | `:active_job` | Traces Active Job execution. |
+| Active Model Serializers | `:active_model_serializers` | Traces serialization events. |
+| Active Support | `:active_support` | Traces cache operations. |
+| Concurrent Ruby | `:concurrent_ruby` | Context propagation for `Concurrent::Future` and `Concurrent::Async`. |
+| Dalli (Memcached) | `:dalli` | Traces Memcached calls. |
+| Delayed Job | `:delayed_job` | Traces job executions. |
+| Ethon / Typhoeus | `:ethon` | Traces HTTP requests via Ethon. |
+| Excon | `:excon` | Traces HTTP requests via Excon. |
+| Grape | `:grape` | Traces Grape endpoints and filters. |
+| Hanami | `:hanami` | Traces routing, action, and render. |
+| http.rb | `:httprb` | Traces HTTP requests via the `http` gem. |
+| httpclient | `:httpclient` | Traces HTTP requests via `httpclient`. |
+| Kafka (`ruby-kafka`) | `:kafka` | Traces Kafka producer and consumer calls. |
+| Karafka | `:karafka` | Traces Karafka consumer calls. |
+| MongoDB | `:mongo` | See above. |
+| OpenSearch | `:opensearch` | Traces OpenSearch API calls. |
+| Presto | `:presto` | Traces SQL commands via `presto-client`. |
+| Que | `:que` | Traces job execution. |
+| Racecar | `:racecar` | Traces Racecar Kafka jobs. |
+| Rake | `:rake` | Traces specified Rake tasks. |
+| Resque | `:resque` | Traces Resque job execution. |
+| Rest Client | `:rest_client` | Traces HTTP requests via `rest-client`. |
+| Roda | `:roda` | Traces Roda request routing. |
+| Sequel | `:sequel` | Traces database queries via Sequel. |
+| Shoryuken | `:shoryuken` | Traces SQS job execution. |
+| Sneakers / Kicks | `:sneakers` / `:kicks` | Traces RabbitMQ job execution. |
+| Stripe | `:stripe` | Traces Stripe API requests. |
+| Sucker Punch | `:sucker_punch` | Traces scheduled job execution. |
+| Trilogy | `:trilogy` | Traces SQL commands via the `trilogy` gem. |
+| WaterDrop | `:waterdrop` | Traces Kafka message production. |

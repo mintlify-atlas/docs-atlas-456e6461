@@ -1,0 +1,170 @@
+---
+title: "Profiling"
+description: "Measure method-level CPU, memory, and wall-time usage in production Ruby applications with the Datadog Continuous Profiler."
+keywords: ["profiling", "continuous profiler", "cpu", "memory", "wall time", "ruby"]
+---
+
+The Datadog Continuous Profiler measures method-level resource usage in your Ruby application without requiring code changes to individual methods. Profiles are collected continuously in production and sent to Datadog, where you can identify hotspots, memory growth, and performance regressions at the function level.
+
+The profiler collects the following profile types:
+
+- **CPU time** — time spent executing on-CPU code
+- **Wall time** — elapsed time including I/O, locks, and sleep
+- **Allocations** (opt-in) — number of Ruby object allocations per method
+- **Heap live objects** (opt-in, experimental) — objects retained in the heap after GC
+- **Garbage collection** — time spent in GC (Ruby 2.x, 3.1.4+, 3.2.3+, 3.3.0+)
+
+## Requirements
+
+- Ruby 2.5 or higher (MRI / CRuby only)
+- The `datadog_profiling_native_extension` C extension must compile successfully at gem install time
+- A Linux or macOS host (the native extension does not compile on Windows)
+
+<Warning>
+  JRuby and TruffleRuby are not supported by the Continuous Profiler. The profiler requires the MRI native extension, which is only available for CRuby.
+</Warning>
+
+If the native extension fails to compile, the gem still loads but profiling is silently disabled. You can verify support at runtime:
+
+```ruby
+Datadog::Profiling.supported?        # => true/false
+Datadog::Profiling.unsupported_reason  # => nil or a human-readable explanation
+```
+
+## Setup
+
+<Steps>
+  <Step title="Add the gem">
+    Ensure the `datadog` gem is in your `Gemfile`. The profiler is bundled with the gem and requires no additional dependencies.
+
+    ```ruby
+    gem 'datadog', '~> 2.0'
+    ```
+
+    Run `bundle install`. During installation, the native extension is compiled. If compilation is skipped (for example, on a platform without a C toolchain), a `skipped_reason.txt` file is written and profiling is automatically disabled at runtime.
+  </Step>
+
+  <Step title="Enable profiling in configuration">
+    In your `Datadog.configure` block, set `c.profiling.enabled = true`:
+
+    ```ruby
+    Datadog.configure do |c|
+      c.service = 'my-app'
+      c.env     = 'production'
+
+      c.profiling.enabled = true
+    end
+    ```
+
+    Alternatively, set the environment variable before starting your process:
+
+    ```bash
+    DD_PROFILING_ENABLED=true
+    ```
+  </Step>
+
+  <Step title="Start your application">
+    Restart your application. The profiler starts a background thread that samples all running threads at regular intervals. Profiles are uploaded to Datadog every 60 seconds.
+
+    To confirm the profiler started successfully, call:
+
+    ```ruby
+    Datadog::Profiling.start_if_enabled  # => true if running
+    ```
+  </Step>
+
+  <Step title="View profiles in Datadog">
+    Navigate to **APM > Profiling** in the Datadog UI. Select your service and environment to view flame graphs broken down by CPU time, wall time, allocations, and more.
+  </Step>
+</Steps>
+
+## Configuration options
+
+<Tabs>
+  <Tab title="Environment variables">
+    | Variable | Type | Default | Description |
+    |---|---|---|---|
+    | `DD_PROFILING_ENABLED` | Boolean | `false` | Enable or disable the profiler |
+    | `DD_PROFILING_ALLOCATION_ENABLED` | Boolean | `false` | Enable allocation profiling (see notes below) |
+    | `DD_PROFILING_MAX_FRAMES` | Integer | `400` | Maximum stack frames captured per sample |
+    | `DD_PROFILING_ENDPOINT_COLLECTION_ENABLED` | Boolean | `true` | Attach endpoint names to profiles when tracing is also enabled |
+    | `DD_PROFILING_GC_ENABLED` | Boolean | `true` | Enable GC profiling |
+    | `DD_PROFILING_UPLOAD_TIMEOUT` | Integer | `30` | Seconds before upload times out |
+  </Tab>
+  <Tab title="Ruby configuration">
+    ```ruby
+    Datadog.configure do |c|
+      c.profiling.enabled          = true
+      c.profiling.allocation_enabled = true   # opt-in
+
+      c.profiling.advanced.max_frames                        = 400
+      c.profiling.advanced.endpoint.collection.enabled      = true
+      c.profiling.advanced.gc_enabled                        = true
+      c.profiling.advanced.code_provenance_enabled           = true
+    end
+    ```
+  </Tab>
+</Tabs>
+
+## Allocation profiling
+
+Allocation profiling tracks the number of Ruby object allocations per method call. It is disabled by default because of known bugs in certain Ruby patch releases.
+
+Enable it only on the following Ruby versions where the relevant bugs are fixed:
+- Ruby 2.x (all patch versions)
+- Ruby 3.1.4 or higher
+- Ruby 3.2.3 or higher
+- Ruby 3.3.0 or higher
+
+```ruby
+Datadog.configure do |c|
+  c.profiling.enabled            = true
+  c.profiling.allocation_enabled = true
+end
+```
+
+Or via environment variable:
+
+```bash
+DD_PROFILING_ALLOCATION_ENABLED=true
+```
+
+You can also read the allocation counter directly in your code to measure allocations between two points:
+
+```ruby
+before = Datadog::Profiling.allocation_count
+do_some_work
+after  = Datadog::Profiling.allocation_count
+
+puts "Allocations: #{after - before}"
+```
+
+`allocation_count` returns `nil` when the profiler is not running or allocation profiling is disabled.
+
+## Profiling Resque jobs
+
+When profiling [Resque](https://github.com/resque/resque) workers, set the `RUN_AT_EXIT_HOOKS` environment variable before starting Resque:
+
+```bash
+RUN_AT_EXIT_HOOKS=1 bundle exec resque work
+```
+
+Without this flag, Resque kills the worker process before it can flush the in-progress profile. Short-lived jobs will produce no profile data.
+
+## What appears in Datadog
+
+Once profiling is active, the **APM > Profiling** page shows:
+
+- Flame graphs broken down by CPU time, wall time, allocations, and GC time
+- Method-level attribution linked to traces via the endpoint name (requires `endpoint.collection.enabled = true` and tracing enabled)
+- Code provenance: the gem name and version associated with each frame
+- Comparisons between time periods to surface regressions
+
+## Troubleshooting
+
+If profiles are not appearing, check the [Profiler Troubleshooting Guide](https://docs.datadoghq.com/tracing/profiler/profiler_troubleshooting/?code-lang=ruby) on the Datadog documentation site.
+
+Common causes:
+- The native extension did not compile — call `Datadog::Profiling.unsupported_reason` to confirm
+- `DD_PROFILING_ENABLED` is not set or `c.profiling.enabled` is `false`
+- The application exits before the first 60-second upload window completes (use `Datadog::Profiling.wait_until_running` in tests to wait for startup)

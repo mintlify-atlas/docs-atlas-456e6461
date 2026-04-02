@@ -1,0 +1,99 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "Datadog Ruby Client (dd-trace-rb)",
+  "projectDescription": "Datadog's official Ruby client library providing distributed tracing (APM), profiling, application security monitoring (AppSec), dynamic instrumentation, data streams monitoring, error tracking, and OpenTelemetry support for Ruby applications.",
+  "theme": "luma",
+  "primaryColor": "#7341af",
+  "lightColor": "#baa0d7",
+  "darkColor": "#e4daef",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Tracing",
+            "pages": [
+              "tracing/manual-instrumentation",
+              "tracing/integrations",
+              "tracing/distributed-tracing",
+              "tracing/sampling",
+              "tracing/processing-pipeline"
+            ]
+          },
+          {
+            "group": "Products",
+            "pages": [
+              "products/profiling",
+              "products/appsec",
+              "products/dynamic-instrumentation",
+              "products/error-tracking",
+              "products/data-streams"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/options",
+              "configuration/environment-variables",
+              "configuration/opentelemetry",
+              "configuration/auto-instrumentation"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/compatibility",
+              "guides/log-correlation",
+              "guides/upgrade-guide",
+              "guides/troubleshooting"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Distributed tracing (APM) with 70+ library integrations including Rails, Sinatra, Faraday, Redis, ActiveRecord, Sidekiq, and more",
+    "Continuous profiler for method-level CPU and memory profiling in production",
+    "App & API Protection (AppSec) for runtime security monitoring",
+    "Dynamic Instrumentation (Live Debugger) for adding probes without redeployment",
+    "Data Streams Monitoring for tracking data pipelines",
+    "Error Tracking with automatic handled error reporting",
+    "OpenTelemetry API compatibility for tracing and metrics",
+    "OpenFeature provider support",
+    "W3C Trace Context, B3, and Datadog propagation formats",
+    "Auto-instrumentation via `datadog/auto_instrument` entry point"
+  ],
+  "publicApiSurface": [
+    "Datadog.configure { |c| ... }",
+    "Datadog::Tracing.trace(name, **options) { |span, trace| }",
+    "Datadog::Tracing.active_span",
+    "Datadog::Tracing.active_trace",
+    "Datadog::Tracing.correlation",
+    "Datadog::Tracing.log_correlation",
+    "Datadog::Tracing.before_flush(*processors)",
+    "Datadog::Tracing::SpanEvent.new(name, attributes:, timestamp:)",
+    "Datadog::Tracing::Pipeline::SpanFilter",
+    "Datadog::Tracing::Pipeline::SpanProcessor",
+    "Datadog::Tracing::Contrib::HTTP.inject(digest, env)",
+    "Datadog::Tracing::Contrib::HTTP.extract(env)",
+    "c.tracing.instrument(:integration_name, **options)",
+    "c.tracing.enabled",
+    "c.tracing.propagation_style_inject",
+    "c.tracing.propagation_style_extract",
+    "c.agent.host / c.agent.port / c.agent.uds_path",
+    "c.profiling.enabled",
+    "c.appsec.enabled",
+    "c.di.enabled",
+    "c.error_tracking.handled_errors"
+  ]
+}

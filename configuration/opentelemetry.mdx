@@ -1,0 +1,168 @@
+---
+title: "OpenTelemetry"
+description: "Use OpenTelemetry APIs with the Datadog Ruby client library for tracing and metrics."
+keywords: ["opentelemetry", "otel", "tracing", "metrics", "ruby", "datadog"]
+---
+
+The `datadog` gem integrates with the OpenTelemetry Ruby SDK, letting you use OpenTelemetry APIs while sending data through Datadog's Agent and backend.
+
+## Supported features
+
+| Feature | `datadog` gem version | OTel gem version |
+|---|---|---|
+| Tracing | 1.9.0+ | `opentelemetry-ruby` >= 1.1.0 |
+| Metrics SDK | 2.23.0+ | `opentelemetry-metrics-sdk` >= 0.8 |
+| OTLP Metrics Exporter | 2.23.0+ | `opentelemetry-exporter-otlp-metrics` >= 0.4 |
+
+<Tabs>
+  <Tab title="Tracing">
+    ## Configuring OpenTelemetry Tracing
+
+    When the Datadog OpenTelemetry tracing integration is active, OpenTelemetry spans and Datadog APM spans are combined into a single trace. You can instrument with both APIs simultaneously.
+
+    <Steps>
+      <Step title="Add the datadog gem">
+        Add the `datadog` gem to your `Gemfile`:
+
+        ```ruby
+        source 'https://rubygems.org'
+        gem 'datadog'
+        ```
+      </Step>
+
+      <Step title="Install gems">
+        ```bash
+        bundle install
+        ```
+      </Step>
+
+      <Step title="Require the integration">
+        In your OpenTelemetry configuration file, require both the OpenTelemetry SDK and the Datadog integration:
+
+        ```ruby
+        require 'opentelemetry/sdk'
+        require 'datadog/opentelemetry'
+        ```
+      </Step>
+
+      <Step title="Configure Datadog">
+        Add a `Datadog.configure` block to your application. By default, with no additional configuration, only spans created via OpenTelemetry APIs are traced — no Datadog integrations are enabled automatically.
+
+        ```ruby
+        Datadog.configure do |c|
+          # Configure Datadog tracer settings here.
+          # Activate integrations, change tracer settings, etc.
+          # For example:
+          c.service = 'my-app'
+          c.env     = 'production'
+        end
+        ```
+
+        From this block you can also [activate Datadog integrations](/tracing/integrations) and override any [configuration options](/configuration/options).
+      </Step>
+    </Steps>
+
+    OpenTelemetry [automatic instrumentations](https://opentelemetry.io/docs/instrumentation/ruby/automatic/) and Datadog integration instrumentations are both supported and can be used at the same time.
+  </Tab>
+
+  <Tab title="Metrics">
+    ## Configuring OpenTelemetry Metrics
+
+    <Note>
+      Minimum versions required: `opentelemetry-metrics-sdk` >= 0.8.0 (contains critical bug fixes) and `opentelemetry-exporter-otlp-metrics` >= 0.4.0. Use the latest available versions for best support.
+    </Note>
+
+    <Steps>
+      <Step title="Add the required gems">
+        Add all three gems to your `Gemfile`:
+
+        ```ruby
+        gem 'datadog'
+        gem 'opentelemetry-metrics-sdk',          '~> 0.8'
+        gem 'opentelemetry-exporter-otlp-metrics', '~> 0.4'
+        ```
+      </Step>
+
+      <Step title="Install gems">
+        ```bash
+        bundle install
+        ```
+      </Step>
+
+      <Step title="Enable metrics export and initialize">
+        Set `DD_METRICS_OTEL_ENABLED` before initializing metrics, then call `OpenTelemetry::SDK.configure` **after** `Datadog.configure`:
+
+        ```ruby
+        # Must be set before initializing metrics support
+        ENV['DD_METRICS_OTEL_ENABLED'] = 'true'
+
+        require 'opentelemetry/sdk'
+        require 'datadog/opentelemetry'
+
+        Datadog.configure do |c|
+          # Configure Datadog settings here
+          c.service = 'my-app'
+        end
+
+        # Call after Datadog.configure to initialize the meter provider.
+        # Call again whenever Datadog configuration changes.
+        OpenTelemetry::SDK.configure
+        ```
+
+        <Warning>
+          Always call `OpenTelemetry::SDK.configure` **after** `Datadog.configure`. If Datadog configuration changes at runtime, call `OpenTelemetry::SDK.configure` again to pick up the updated settings.
+        </Warning>
+      </Step>
+
+      <Step title="Use the OpenTelemetry Metrics API">
+        Use the standard [OpenTelemetry Metrics API](https://opentelemetry.io/docs/languages/ruby/instrumentation/#metrics) to create and record metrics:
+
+        ```ruby
+        meter    = OpenTelemetry.meter_provider.meter('my-service')
+        counter  = meter.create_counter('requests.total', unit: 'requests', description: 'Total HTTP requests')
+        counter.add(1, attributes: { 'http.method' => 'GET' })
+        ```
+      </Step>
+    </Steps>
+
+    ### Metrics configuration options
+
+    | Variable | Type | Default | Description |
+    |---|---|---|---|
+    | `DD_METRICS_OTEL_ENABLED` | Boolean | `false` | Enable metrics export. |
+    | `OTEL_EXPORTER_OTLP_METRICS_PROTOCOL` | String | `http/protobuf` | Export protocol. Only `http/protobuf` is currently supported. |
+    | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | String | Agent OTLP endpoint | Override the OTLP metrics endpoint. |
+    | `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` | String | `delta` | Metric temporality: `delta` or `cumulative`. |
+    | `OTEL_METRIC_EXPORT_INTERVAL` | Integer | `10000` | Export interval in milliseconds. |
+
+    General `OTEL_EXPORTER_OTLP_*` settings serve as defaults when metrics-specific settings are not provided. See [OTLP exporter SDK configuration](https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/).
+  </Tab>
+</Tabs>
+
+---
+
+## How tracing works
+
+When `datadog/opentelemetry` is required, Datadog replaces the OpenTelemetry SDK tracer provider with one that routes spans to the Datadog Agent. OpenTelemetry spans and Datadog APM spans share the same trace context and appear together in a single trace in Datadog APM.
+
+Trace and span ID generation is handled by the `datadog` gem. Distributed trace context propagation uses the Datadog header format instead of the OpenTelemetry W3C Trace Context format by default.
+
+---
+
+## Limitations
+
+The following OpenTelemetry tracing features are not supported when the Datadog APM integration is active:
+
+| Feature | Support | Notes |
+|---|---|---|
+| [Context propagation](https://opentelemetry.io/docs/instrumentation/ruby/manual/#context-propagation) | Unsupported | Datadog distributed header format is used instead. |
+| [Span processors](https://opentelemetry.io/docs/reference/specification/trace/sdk/#span-processor) | Unsupported | — |
+| [Span exporters](https://opentelemetry.io/docs/reference/specification/trace/sdk/#span-exporter) | Unsupported | — |
+| `OpenTelemetry.logger` | Special | Set to the same object as `Datadog.logger`. Configure via `c.logger.instance`. |
+| [ID generators](https://opentelemetry.io/docs/reference/specification/trace/sdk/#id-generators) | Special | ID generation is performed by `datadog`. |
+
+---
+
+## Exporting OpenTelemetry-only traces
+
+To send OpenTelemetry traces directly to the Datadog Agent without the `datadog` gem, use [OTLP ingest in the Datadog Agent](https://docs.datadoghq.com/tracing/setup_overview/open_standards/#otlp-ingest-in-datadog-agent). In this setup, Datadog APM spans are not sent through the OTLP exporter.

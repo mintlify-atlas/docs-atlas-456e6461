@@ -1,0 +1,160 @@
+---
+title: "Auto Instrumentation"
+description: "Automatically instrument all supported libraries without per-library configuration using datadog/auto_instrument."
+keywords: ["auto instrumentation", "automatic", "ruby", "rails", "hanami", "datadog"]
+---
+
+`datadog/auto_instrument` automatically patches all supported libraries as they are loaded, without requiring you to call `c.tracing.instrument` for each one. It is the fastest way to get broad tracing coverage with minimal setup.
+
+---
+
+## Setup
+
+<Tabs>
+  <Tab title="Rails / Hanami">
+    In your `Gemfile`, set the `require:` option so Bundler loads `datadog/auto_instrument` during `Bundler.require`:
+
+    ```ruby
+    # Gemfile
+    source 'https://rubygems.org'
+
+    gem 'datadog', require: 'datadog/auto_instrument'
+    ```
+
+    <Note>
+      In Rails applications, `require: 'datadog/auto_instrument'` causes instrumentation to be applied **before** `config/initializers/*.rb` files are loaded. Some configuration options that are read at patch time must therefore be set via environment variables, not in an initializer. See [Configuration timing](#configuration-timing-in-rails) below.
+    </Note>
+  </Tab>
+
+  <Tab title="Plain Ruby">
+    Require all libraries you want to instrument **before** requiring `datadog/auto_instrument`. Auto instrumentation patches the libraries that are already loaded at the time it runs.
+
+    ```ruby
+    # Require instrumented libraries first
+    require 'sinatra'
+    require 'faraday'
+    require 'redis'
+
+    # Then enable auto instrumentation
+    require 'datadog/auto_instrument'
+    ```
+
+    <Note>
+      Libraries loaded **after** `require 'datadog/auto_instrument'` will not be automatically instrumented. Always require your application dependencies before requiring auto instrumentation.
+    </Note>
+  </Tab>
+</Tabs>
+
+---
+
+## Adding Datadog configuration
+
+You can configure the tracer, override integration settings, or disable specific integrations by adding a `Datadog.configure` block after `datadog/auto_instrument` is activated.
+
+```ruby
+require 'datadog/auto_instrument'
+
+Datadog.configure do |c|
+  c.service = 'my-app'
+  c.env     = 'production'
+
+  # Override settings for a specific integration
+  c.tracing.instrument :redis, service_name: 'cache'
+
+  # Disable an integration that auto instrumentation enabled
+  c.tracing.instrument :faraday, enabled: false
+end
+```
+
+Any option set in `Datadog.configure` takes precedence over the auto-instrumented defaults.
+
+---
+
+## Configuration timing in Rails
+
+When using `require: 'datadog/auto_instrument'` in a Rails application, Bundler loads `datadog/auto_instrument` during the framework boot sequence — **before** `config/initializers/*.rb` files are processed.
+
+Certain options are read when integrations are patched. If you set these options in an initializer, they will have no effect on the integrations because patching has already happened.
+
+**Options that must be set via environment variables with Rails auto instrumentation:**
+
+| Option | Environment variable |
+|---|---|
+| `tracing.contrib.global_default_service_name.enabled` | `DD_TRACE_REMOVE_INTEGRATION_SERVICE_NAMES_ENABLED` |
+| GraphQL `with_unified_tracer` | `DD_TRACE_GRAPHQL_WITH_UNIFIED_TRACER` |
+
+```bash
+# Set these in your environment, not in config/initializers/datadog.rb
+DD_TRACE_REMOVE_INTEGRATION_SERVICE_NAMES_ENABLED=true
+DD_SERVICE=my-service
+```
+
+### Alternatives
+
+If you need to configure these options in code rather than environment variables, you have two options:
+
+**Option 1: Keep auto instrumentation, override service names per integration**
+
+```ruby
+# config/initializers/datadog.rb
+Datadog.configure do |c|
+  c.service = 'my-service'
+  # Only set explicit service names for integrations that need them
+  c.tracing.instrument :redis,   service_name: 'my-service'
+  c.tracing.instrument :faraday, service_name: 'my-service'
+end
+```
+
+**Option 2: Switch to manual instrumentation**
+
+Remove `require: 'datadog/auto_instrument'` from your `Gemfile` and explicitly instrument every integration you use:
+
+```ruby
+# Gemfile
+gem 'datadog'
+```
+
+```ruby
+# config/initializers/datadog.rb
+Datadog.configure do |c|
+  c.service = 'my-service'
+  c.tracing.contrib.global_default_service_name.enabled = true
+
+  # Must list every integration explicitly
+  c.tracing.instrument :rails
+  c.tracing.instrument :redis
+  c.tracing.instrument :faraday
+  # ... and so on
+end
+```
+
+---
+
+## Custom integrations
+
+Custom integrations that want to support auto instrumentation must be **registered before** `datadog/auto_instrument` is required. Registration is performed by calling the integration's `register_as` method (via `Datadog::Tracing::Contrib::Registerable::ClassMethods#register_as`).
+
+```ruby
+# Register the custom integration
+MyApp::DatadogIntegration.register_as(:my_library)
+
+# Then require auto instrumentation
+require 'datadog/auto_instrument'
+```
+
+If the integration is registered after `datadog/auto_instrument` runs, it will not be patched automatically.
+
+---
+
+## Auto instrumentation vs explicit instrumentation
+
+| Behavior | `auto_instrument` | `c.tracing.instrument` |
+|---|---|---|
+| When it activates | At require time, when libraries are already loaded | When `Datadog.configure` is evaluated |
+| Libraries instrumented | All loaded supported libraries | Only those explicitly listed |
+| Override individual settings | Via subsequent `Datadog.configure` | Inline in the `instrument` call |
+| Rails initializer safe | Partially (see timing note above) | Yes |
+
+For most Rails and Hanami applications, `datadog/auto_instrument` is the recommended starting point. You can always narrow scope or override settings with `Datadog.configure` afterwards.
+
+See [Integrations](/tracing/integrations) for the full list of supported libraries.

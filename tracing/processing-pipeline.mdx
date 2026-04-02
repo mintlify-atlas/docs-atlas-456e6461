@@ -1,0 +1,103 @@
+---
+title: 'Processing pipeline'
+description: 'Filter and modify spans before they are sent to Datadog using SpanFilter, SpanProcessor, and custom processors.'
+keywords: ['processing pipeline', 'span filter', 'span processor', 'before_flush', 'ruby']
+---
+
+The processing pipeline lets you filter or modify spans before they are flushed to the Datadog Agent. Register processors with `Datadog::Tracing.before_flush`.
+
+## Registering processors
+
+Pass one or more processor objects to `before_flush`. Processors are applied in the order they are registered.
+
+```ruby
+Datadog::Tracing.before_flush(
+  processor_one,
+  processor_two
+)
+```
+
+## Filtering spans with `SpanFilter`
+
+`Datadog::Tracing::Pipeline::SpanFilter` removes spans for which the block evaluates to a truthy value. The span and all its descendants are removed from the trace.
+
+```ruby
+Datadog::Tracing.before_flush(
+  # Remove spans matching a particular resource
+  Datadog::Tracing::Pipeline::SpanFilter.new { |span| span.resource =~ /PingController/ },
+
+  # Remove spans that are destined for localhost
+  Datadog::Tracing::Pipeline::SpanFilter.new { |span| span.get_tag('host') == 'localhost' }
+)
+```
+
+## Modifying spans with `SpanProcessor`
+
+`Datadog::Tracing::Pipeline::SpanProcessor` applies a block to each span in the trace. Use it to scrub, rename, or enrich span data before it leaves the process.
+
+```ruby
+Datadog::Tracing.before_flush(
+  # Strip passwords from the resource field
+  Datadog::Tracing::Pipeline::SpanProcessor.new { |span| span.resource.gsub!(/password=.*/, '') }
+)
+```
+
+## Custom processors
+
+Any object that responds to `#call(trace)` can act as a processor. The method receives an `Array` of `Datadog::Span` objects and **must return the trace array** — the return value is passed to the next processor in the pipeline.
+
+**Block syntax**
+
+```ruby
+Datadog::Tracing.before_flush do |trace|
+  trace.each do |span|
+    # Modify or inspect spans
+    span.set_tag('processed_by', 'my_pipeline')
+  end
+  trace  # Must return the trace
+end
+```
+
+**Class syntax**
+
+```ruby
+class MyCustomProcessor
+  def call(trace)
+    trace.each do |span|
+      # Processing logic...
+    end
+    trace  # Must return the trace
+  end
+end
+
+Datadog::Tracing.before_flush(MyCustomProcessor.new)
+```
+
+**Combining built-in and custom processors**
+
+```ruby
+Datadog::Tracing.before_flush(
+  # Filter health-check endpoints
+  Datadog::Tracing::Pipeline::SpanFilter.new { |span| span.resource == 'GET /health' },
+
+  # Sanitise query strings
+  Datadog::Tracing::Pipeline::SpanProcessor.new { |span|
+    span.set_tag('db.statement', span.get_tag('db.statement').to_s.gsub(/secret=[^&]+/, 'secret=?'))
+  },
+
+  # Custom processor
+  MyCustomProcessor.new
+)
+```
+
+## Caveats
+
+<Warning>
+  Keep the following in mind when building a processing pipeline:
+</Warning>
+
+1. **Removed spans do not generate trace metrics.** Filtering out spans affects monitors, dashboards, and APM metrics that are derived from those spans.
+
+2. **Removing a parent span removes all its children.** The pipeline removes child spans to prevent orphaned spans in the trace graph. If you remove a root span, the entire trace is effectively dropped.
+
+3. **Debug mode shows the pre-pipeline state.** The [debug mode logs](/configuration/options#debugging-and-diagnostics) report spans _before_ the processing pipeline runs. Modified or removed spans appear in their original state in debug logs.

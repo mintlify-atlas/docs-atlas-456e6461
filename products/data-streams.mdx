@@ -1,0 +1,113 @@
+---
+title: "Data Streams Monitoring"
+description: "Track end-to-end latency and throughput across Kafka and other messaging pipelines in Ruby applications with Datadog Data Streams Monitoring."
+keywords: ["data streams", "dsm", "kafka", "messaging", "pipeline", "latency", "ruby"]
+---
+
+Datadog Data Streams Monitoring (DSM) tracks the flow of data through asynchronous messaging pipelines. It measures end-to-end latency from the point a message is produced to the point it is consumed, across any number of intermediate services. This lets you identify slow consumers, detect lag, and understand data freshness across your event-driven architecture.
+
+<Tip>
+  For detailed configuration of Data Streams Monitoring including pipeline topology, consumer group tracking, and alert setup, see the [Datadog Data Streams Monitoring documentation](https://docs.datadoghq.com/data_streams/).
+</Tip>
+
+## How it works
+
+DSM injects a **pathway context** — a small metadata header — into each message at the produce checkpoint. Each consumer that processes the message reads the pathway context, records a consume checkpoint, and forwards the updated context to the next stage. Datadog calculates latency at each stage and end-to-end from the series of timestamps embedded in the pathway context.
+
+The pathway context is propagated transparently through supported messaging libraries. For unsupported systems, you can set checkpoints manually using the public API.
+
+## Requirements
+
+- `datadog` gem v1.13.0 or higher
+- Datadog Agent 7.x or higher
+
+## Enabling Data Streams Monitoring
+
+<Tabs>
+  <Tab title="Environment variable">
+    ```bash
+    DD_DATA_STREAMS_ENABLED=true
+    ```
+  </Tab>
+  <Tab title="Ruby configuration">
+    ```ruby
+    Datadog.configure do |c|
+      c.data_streams.enabled = true
+    end
+    ```
+  </Tab>
+</Tabs>
+
+DSM is disabled by default (`false`). No checkpoints are recorded and no data is reported to Datadog unless it is explicitly enabled.
+
+## Supported messaging systems
+
+The following messaging systems are instrumented automatically via the tracing integrations when DSM is enabled:
+
+| System | Integration |
+|---|---|
+| Apache Kafka | `datadog-kafka` integration, `rdkafka` gem |
+| Amazon Kinesis | Manual checkpoint API |
+| Amazon SNS | Manual checkpoint API |
+| Amazon SQS | Manual checkpoint API |
+
+When using Kafka, DSM automatically tracks **producer offset** and **consumer offset** via the Kafka integration to compute consumer lag. No manual configuration is needed for offset tracking.
+
+## Manual checkpoints
+
+For messaging systems not yet natively instrumented, use the public API to set produce and consume checkpoints manually.
+
+### Setting a produce checkpoint
+
+```ruby
+Datadog::DataStreams.set_produce_checkpoint(
+  type:        'kafka',          # messaging system type
+  destination: 'orders-topic',  # topic, queue, or stream name
+  tags:        {}                # optional additional tags
+) do |key, value|
+  # inject the pathway context into your message headers
+  message.headers[key] = value
+end
+```
+
+### Setting a consume checkpoint
+
+```ruby
+Datadog::DataStreams.set_consume_checkpoint(
+  type:   'kafka',
+  source: 'orders-topic'
+) do |key|
+  # extract the pathway context from your message headers
+  message.headers[key]
+end
+```
+
+Both methods return a Base64-encoded pathway context string, or `nil` if DSM is disabled.
+
+### Checking if DSM is active
+
+```ruby
+Datadog::DataStreams.enabled?   # => true/false
+```
+
+## Configuration options
+
+| Setting | Environment variable | Type | Default | Description |
+|---|---|---|---|---|
+| `c.data_streams.enabled` | `DD_DATA_STREAMS_ENABLED` | Boolean | `false` | Enable Data Streams Monitoring |
+
+Stats are flushed to the Datadog Agent every 10 seconds by default.
+
+## What you see in Datadog
+
+Once DSM is enabled and your application is processing messages, the **Data Streams Monitoring** section in Datadog shows:
+
+- **Pipeline map** — a directed graph of producers and consumers with per-edge latency metrics
+- **End-to-end latency** — p50, p95, and p99 percentiles from the first produce to the final consume
+- **Consumer lag** — for Kafka topics, the difference between the latest produced offset and the last consumed offset
+- **Throughput** — messages per second at each stage
+
+## Related pages
+
+- [/tracing/integrations](/tracing/integrations) — configuring the Kafka and other integrations that power DSM auto-instrumentation
+- [/configuration/options](/configuration/options) — full configuration reference

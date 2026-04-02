@@ -1,0 +1,200 @@
+---
+title: 'Distributed tracing'
+description: 'Propagate trace context across services using HTTP headers, configure propagation formats, and continue traces across execution boundaries.'
+keywords: ['distributed tracing', 'trace propagation', 'W3C', 'b3', 'tracecontext', 'datadog', 'ruby']
+---
+
+Distributed tracing allows a single logical request to be represented as one trace even when it spans multiple services. Trace context is propagated from the originating service to every downstream service so that all spans appear together in the Datadog trace view.
+
+## How it works
+
+When a service makes a call to another service, it must propagate three pieces of information:
+
+| Property | Type | Description |
+|----------|------|-------------|
+| **Trace ID** | Integer | ID of the trace. The same across all requests in a trace. |
+| **Parent Span ID** | Integer | ID of the span that originated the request. Different for each request within a trace. |
+| **Sampling Priority** | Integer | Sampling priority for the trace. The same across all requests in a trace. |
+
+For HTTP, these values are carried as request headers:
+
+| Property | HTTP header |
+|----------|-------------|
+| Trace ID | `x-datadog-trace-id` |
+| Parent Span ID | `x-datadog-parent-id` |
+| Sampling Priority | `x-datadog-sampling-priority` |
+
+A three-service trace propagates context like this:
+
+```
+Service A:
+  Trace ID:  100000000000000001
+  Span ID:   100000000000000123
+  Priority:  1
+
+  --> HTTP request to Service B:
+        x-datadog-trace-id:          100000000000000001
+        x-datadog-parent-id:         100000000000000123
+        x-datadog-sampling-priority: 1
+
+Service B:
+  Trace ID:  100000000000000001
+  Span ID:   100000000000000456
+  Priority:  1
+
+  --> HTTP request to Service C:
+        x-datadog-trace-id:          100000000000000001
+        x-datadog-parent-id:         100000000000000456
+        x-datadog-sampling-priority: 1
+
+Service C:
+  Trace ID:  100000000000000001
+  Span ID:   100000000000000789
+  Priority:  1
+```
+
+## Supported propagation formats
+
+| Format | Description |
+|--------|-------------|
+| `datadog` | Datadog-native headers (`x-datadog-*`). |
+| `tracecontext` | [W3C Trace Context](https://www.w3.org/TR/trace-context/) (`traceparent` / `tracestate`). |
+| `b3multi` | [B3 multi-header](https://github.com/openzipkin/b3-propagation#multiple-headers) format used by Zipkin and others. |
+| `b3` | [B3 single-header](https://github.com/openzipkin/b3-propagation#single-header) format. |
+| `none` | No-op. Neither injects nor extracts headers. |
+
+## Configuring propagation styles
+
+Configure which formats are used for injection (outgoing requests) and extraction (incoming requests) separately:
+
+```ruby
+Datadog.configure do |c|
+  # Formats to extract from incoming requests (in priority order)
+  c.tracing.propagation_style_extract = ['tracecontext', 'datadog', 'b3']
+
+  # Formats to inject into outgoing requests
+  c.tracing.propagation_style_inject = ['tracecontext', 'datadog']
+end
+```
+
+Or set both at once using `propagation_style`:
+
+```ruby
+Datadog.configure do |c|
+  c.tracing.propagation_style = ['datadog', 'tracecontext']
+end
+```
+
+Using environment variables:
+
+```bash
+DD_TRACE_PROPAGATION_STYLE_EXTRACT=tracecontext,datadog,b3
+DD_TRACE_PROPAGATION_STYLE_INJECT=tracecontext,datadog
+```
+
+The defaults for both inject and extract are `['datadog', 'tracecontext', 'baggage']`. Baggage is always extracted in addition if present. Values are case-insensitive.
+
+<Tip>
+  To stop trying additional formats once the first valid one is extracted, set `DD_TRACE_PROPAGATION_EXTRACT_FIRST=true` (or `c.tracing.propagation_extract_first = true`). This improves performance when you know which format upstream services use.
+</Tip>
+
+## Using the HTTP propagator
+
+`Datadog::Tracing::Contrib::HTTP` provides helpers for manually injecting and extracting trace context when integrations do not handle it automatically.
+
+<Tabs>
+  <Tab title="Client (inject)">
+    ```ruby
+    Datadog::Tracing.trace('web.call') do |span, trace|
+      # Inject trace headers into the outgoing request headers
+      # `env` must be a Hash
+      Datadog::Tracing::Contrib::HTTP.inject(trace.to_digest, env)
+    end
+    ```
+  </Tab>
+  <Tab title="Server (extract)">
+    ```ruby
+    # Extract trace context from the incoming request
+    trace_digest = Datadog::Tracing::Contrib::HTTP.extract(request.env)
+
+    Datadog::Tracing.trace('web.work', continue_from: trace_digest) do |span|
+      # This span is now linked to the upstream trace
+    end
+    ```
+  </Tab>
+</Tabs>
+
+## Continuing a trace with `continue_from`
+
+Pass a `TraceDigest` to `Datadog::Tracing.trace` to continue a trace that originated in another context:
+
+```ruby
+# Obtain a digest from the active trace (e.g. to pass to a background job)
+digest = Datadog::Tracing.active_trace.to_digest
+
+# Later, in the background job or another thread:
+Datadog::Tracing.trace('background.work', continue_from: digest) do |span|
+  # This span appears in the same trace as the original request
+end
+```
+
+## Enabling distributed tracing for integrations
+
+Most HTTP client and server integrations support distributed tracing via a `distributed_tracing` option:
+
+```ruby
+Datadog.configure do |c|
+  # Incoming requests (server-side)
+  c.tracing.instrument :rails, distributed_tracing: true
+  c.tracing.instrument :sinatra, distributed_tracing: true
+  c.tracing.instrument :rack, distributed_tracing: true
+
+  # Outgoing requests (client-side)
+  c.tracing.instrument :faraday, distributed_tracing: true
+  c.tracing.instrument :http, distributed_tracing: true        # Net/HTTP
+  c.tracing.instrument :httprb, distributed_tracing: true      # http.rb
+  c.tracing.instrument :httpclient, distributed_tracing: true
+  c.tracing.instrument :excon, distributed_tracing: true
+  c.tracing.instrument :rest_client, distributed_tracing: true
+  c.tracing.instrument :grpc, distributed_tracing: true
+end
+```
+
+<Note>
+  Distributed tracing is enabled by default in Agent v7 and most versions of Agent v6. If needed, you can activate distributed tracing with configuration settings per integration.
+</Note>
+
+## HTTP request queuing
+
+You can measure time a request spends waiting in a frontend server or load balancer queue before it reaches your Ruby application. This is disabled by default.
+
+<Steps>
+  <Step title="Configure your frontend server to set the header">
+    Add the `X-Request-Start` header in your frontend server (for example, Nginx):
+
+    ```nginx
+    # /etc/nginx/conf.d/ruby_service.conf
+    server {
+        listen 8080;
+
+        location / {
+          proxy_set_header X-Request-Start "t=${msec}";
+          proxy_pass http://web:3000;
+        }
+    }
+    ```
+  </Step>
+  <Step title="Enable request queuing in your integration">
+    ```ruby
+    Datadog.configure do |c|
+      # Rails
+      c.tracing.instrument :rails, request_queuing: true
+
+      # Or Rack
+      c.tracing.instrument :rack, request_queuing: true, web_service_name: 'nginx'
+    end
+    ```
+  </Step>
+</Steps>
+
+The queuing time appears as a separate span in the trace, attributed to the `web_service_name` service (defaults to `'web-server'`).

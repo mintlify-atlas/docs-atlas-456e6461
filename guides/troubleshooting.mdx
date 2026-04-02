@@ -1,0 +1,223 @@
+---
+title: "Troubleshooting"
+description: "Common issues with the datadog Ruby gem and how to resolve them, including debug mode, payload errors, and stack level errors."
+keywords: ["troubleshooting", "debug", "traces missing", "stack level too deep", "resque", "payload too large"]
+---
+
+This page covers common issues with the `datadog` gem and how to diagnose and resolve them.
+
+## Enabling debug mode
+
+Debug mode produces verbose logs about tracing activity, including suppressed errors. Use it to identify configuration problems and confirm that traces are being sent to the Agent.
+
+<Warning>
+  Do not leave debug mode enabled in production or other sensitive environments. It produces
+  very verbose output under load and can affect application performance.
+</Warning>
+
+Enable debug mode in code:
+
+```ruby
+Datadog.configure do |c|
+  c.diagnostics.debug = true
+end
+```
+
+Or via environment variable:
+
+```bash
+DD_TRACE_DEBUG=true
+```
+
+### Startup logs
+
+Startup logs print a summary of your tracing configuration when the application initializes. This is useful for confirming that integrations are active and settings are applied correctly.
+
+```ruby
+Datadog.configure do |c|
+  c.diagnostics.startup_logs.enabled = true
+end
+```
+
+Or via environment variable:
+
+```bash
+DD_TRACE_STARTUP_LOGS=true
+```
+
+By default, startup logs are enabled in non-development environments.
+
+## Common issues
+
+<AccordionGroup>
+  <Accordion title="Traces not appearing in Datadog">
+    If no traces appear in the Datadog UI, work through the following checks:
+
+    **1. Verify Agent connectivity**
+
+    The gem connects to the Datadog Agent at `127.0.0.1:8126` by default (TCP) or via Unix
+    Domain Socket at `/var/run/datadog/apm.socket`. Confirm the Agent is running and reachable:
+
+    ```bash
+    curl http://localhost:8126/info
+    ```
+
+    A successful response returns Agent version and configuration details.
+
+    **2. Confirm APM is enabled in the Agent**
+
+    Set `DD_APM_ENABLED=true` in the Agent's environment, or add `apm_enabled: true` to the
+    [Agent configuration file](https://docs.datadoghq.com/agent/guide/agent-configuration-files/).
+
+    In containerized environments, also set `DD_APM_NON_LOCAL_TRAFFIC=true`.
+
+    **3. Check that a service name is set**
+
+    Traces without a service name may not appear correctly. Set it via:
+
+    ```bash
+    DD_SERVICE=my-service
+    ```
+
+    Or in configuration:
+
+    ```ruby
+    Datadog.configure do |c|
+      c.service = 'my-service'
+    end
+    ```
+
+    **4. Enable debug mode**
+
+    Enable debug mode and check the logs for errors or warnings:
+
+    ```ruby
+    Datadog.configure do |c|
+      c.diagnostics.debug = true
+    end
+    ```
+
+    Look for messages such as `Failed to send traces` or `Error sending trace` which indicate
+    transport problems.
+
+    **5. Check the Agent host configuration**
+
+    If your Agent is not on localhost, update the host and port:
+
+    ```ruby
+    Datadog.configure do |c|
+      c.agent.host = 'my-agent-host'
+      c.agent.port = 8126
+    end
+    ```
+
+    Or via environment variables:
+
+    ```bash
+    DD_AGENT_HOST=my-agent-host
+    DD_TRACE_AGENT_PORT=8126
+    ```
+  </Accordion>
+
+  <Accordion title="Payload too large — traces being dropped">
+    By default, Datadog limits trace payload size to prevent memory overhead. Traces containing
+    thousands of operations may be silently dropped.
+
+    **Diagnosis**
+
+    Enable debug mode and look for log messages containing `"Dropping trace. Payload too large"`.
+    You can also inspect the [Datadog Agent logs](https://docs.datadoghq.com/agent/guide/agent-log-files/)
+    for similar messages.
+
+    **Resolution**
+
+    Enable partial flush to break large traces into smaller chunks before sending:
+
+    ```ruby
+    Datadog.configure do |c|
+      c.tracing.partial_flush.enabled = true
+    end
+    ```
+
+    Partial flush sends completed portions of a trace while the overall trace is still in
+    progress, reducing the size of individual payloads sent to the Agent.
+  </Accordion>
+
+  <Accordion title="Stack level too deep (SystemStackError)">
+    `SystemStackError: stack level too deep` errors can occur when Datadog instrumentation
+    conflicts with another library that uses `alias_method` (also known as method rewriting) to
+    patch the same methods.
+
+    **Background**
+
+    Datadog uses `Module#prepend` for instrumentation, which is the safe, non-destructive
+    approach introduced in Ruby 2.0. However, some libraries — especially those with Ruby 1.x
+    compatibility — still use `alias_method`, which can conflict when both attempt to wrap the
+    same method, resulting in infinite recursion.
+
+    **Known workarounds**
+
+    - **rack-mini-profiler**: See the [Net::HTTP stack level too deep errors](https://github.com/MiniProfiler/rack-mini-profiler#nethttp-stack-level-too-deep-errors)
+      section in the rack-mini-profiler documentation.
+
+    **General mitigations**
+
+    For libraries without a known workaround:
+
+    - Remove the conflicting library if it is not strictly needed.
+    - Separate the conflicting libraries into different environments (e.g. load one only in test,
+      and the other only in production).
+
+    If you encounter this issue with a library not listed here, [contact Datadog support](https://docs.datadoghq.com/help).
+  </Accordion>
+
+  <Accordion title="Resque workers hang on exit">
+    Resque's default behavior of forking a new process per job can, in rare situations, cause
+    Resque worker processes to hang on exit when instrumented with `datadog`.
+
+    **Resolution**
+
+    Set the `FORK_PER_JOB` environment variable to `false` to disable per-job forking:
+
+    ```bash
+    FORK_PER_JOB=false
+    ```
+
+    See [this GitHub issue](https://github.com/DataDog/dd-trace-rb/issues/3015) for a full
+    discussion of the problem.
+
+    <Note>
+      If you are also using the Datadog profiler with Resque, set `RUN_AT_EXIT_HOOKS=1` to ensure
+      profiles from short-lived jobs are submitted before the process exits.
+    </Note>
+  </Accordion>
+</AccordionGroup>
+
+## Verifying the gem is working
+
+After installing and configuring `datadog`, you can verify it is active by checking startup logs
+or by looking at the debug output for trace submission messages.
+
+With startup logs enabled (`DD_TRACE_STARTUP_LOGS=true`), the gem prints a summary like:
+
+```
+[datadog] DATADOG TRACER CONFIGURATION ...
+```
+
+With debug mode enabled (`DD_TRACE_DEBUG=true`), you will see messages such as:
+
+```
+[datadog] Flushing 1 trace(s) to the agent
+```
+
+if traces are being sent successfully.
+
+## Getting help
+
+If you are unable to resolve an issue:
+
+- [Datadog support](https://www.datadoghq.com/support)
+- [dd-trace-rb GitHub repository](https://github.com/DataDog/dd-trace-rb) — search existing issues or open a new one
+
+When contacting support, include the output of debug mode (`DD_TRACE_DEBUG=true`) and startup logs
+(`DD_TRACE_STARTUP_LOGS=true`) to help diagnose the problem quickly.

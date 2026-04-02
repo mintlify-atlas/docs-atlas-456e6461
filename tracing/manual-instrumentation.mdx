@@ -1,0 +1,205 @@
+---
+title: 'Manual instrumentation'
+description: 'Instrument arbitrary Ruby code with Datadog::Tracing.trace, manage active spans and traces, add tags and events.'
+keywords: ['manual instrumentation', 'trace', 'span', 'ruby', 'datadog']
+---
+
+If you are not using a supported framework integration, or you need visibility into code that automatic instrumentation does not cover, you can instrument any Ruby code manually.
+
+## Tracing a block of code
+
+Use `Datadog::Tracing.trace` to wrap any code you want to measure:
+
+```ruby
+Datadog::Tracing.trace(name, **options) do |span, trace|
+  # Code you want to instrument goes here.
+  # You can also modify the span inside the block:
+  # e.g. change the resource name, set tags, etc.
+end
+```
+
+`name` should be a `String` that describes the generic kind of operation (for example `'web.request'` or `'db.query'`).
+
+### Options
+
+<ParamField path="autostart" type="Bool" default="true">
+  Whether the time measurement starts automatically. Set to `false` if you want to call `span.start` manually.
+</ParamField>
+
+<ParamField path="continue_from" type="Datadog::TraceDigest" default="nil">
+  Continues a trace that originated in another execution context. `TraceDigest` describes the continuation point. See [Distributed Tracing](/tracing/distributed-tracing) for details.
+</ParamField>
+
+<ParamField path="on_error" type="Proc" default="proc { |span, error| span.set_error(error) unless span.nil? }">
+  Overrides error handling behavior when a span raises an error. The proc receives `span` and `error` as arguments.
+</ParamField>
+
+<ParamField path="resource" type="String" default="name of the span">
+  Name of the resource or action being operated on. Traces with the same resource value are grouped together for metrics. Use a domain-specific value such as a URL, query, or action name (for example `'Article#submit'` or `'GET /articles'`).
+</ParamField>
+
+<ParamField path="service" type="String" default="tracer default-service, $PROGRAM_NAME, or 'ruby'">
+  The service name this span belongs to (for example `'my-web-service'`).
+</ParamField>
+
+<ParamField path="start_time" type="Time" default="Time.now">
+  When the span actually started. Useful when tracing events that have already occurred.
+</ParamField>
+
+<ParamField path="tags" type="Hash" default="{}">
+  Extra tags to add to the span.
+</ParamField>
+
+<ParamField path="type" type="String" default="nil">
+  The type of the span, such as `'http'` or `'db'`.
+</ParamField>
+
+<Note>
+  Set both `service` and `resource` at a minimum. Spans with `nil` values for either may be discarded by the Datadog Agent.
+</Note>
+
+### Example
+
+```ruby
+get '/posts' do
+  Datadog::Tracing.trace('web.request', service: 'my-blog', resource: 'GET /posts') do |span|
+    # Trace the ActiveRecord call
+    Datadog::Tracing.trace('posts.fetch') do
+      @posts = Posts.order(created_at: :desc).limit(10)
+    end
+
+    # Add APM tags
+    span.set_tag('http.method', request.request_method)
+    span.set_tag('posts.count', @posts.length)
+
+    # Trace the template rendering
+    Datadog::Tracing.trace('template.render') do
+      erb :index
+    end
+  end
+end
+```
+
+## Asynchronous tracing
+
+When you cannot wrap code in a block — for example in event- or notification-based frameworks — call `Datadog::Tracing.trace` without a block:
+
+```ruby
+# Some instrumentation framework calls this after an event finishes...
+def db_query(start, finish, query)
+  span = Datadog::Tracing.trace('database.query', start_time: start)
+  span.resource = query
+  span.finish(finish)
+end
+```
+
+Calling `Datadog::Tracing.trace` without a block returns a started but unfinished `Datadog::Tracing::SpanOperation`. You must call `span.finish` before the trace completes, otherwise the trace is discarded.
+
+<Warning>
+  Never leave spans unfinished. If any span is open when the trace ends, the entire trace is discarded. Enable [debug mode](/configuration/options#debugging-and-diagnostics) to detect warnings about unfinished spans.
+</Warning>
+
+Use `Datadog::Tracing.active_span` to retrieve the current span when handling start/finish events separately:
+
+```ruby
+# e.g. ActiveSupport::Notifications calls this when an event starts
+def start(name, id, payload)
+  Datadog::Tracing.trace(name)
+end
+
+# e.g. ActiveSupport::Notifications calls this when an event finishes
+def finish(name, id, payload)
+  current_span = Datadog::Tracing.active_span
+  unless current_span.nil?
+    current_span.resource = payload[:query]
+    current_span.finish
+  end
+end
+```
+
+## Active span and trace
+
+### `Datadog::Tracing.active_span`
+
+Returns the currently active `SpanOperation`, or `nil` if no span is active. This is thread-safe.
+
+```ruby
+current_span = Datadog::Tracing.active_span
+current_span.set_tag('my_tag', 'my_value') unless current_span.nil?
+```
+
+### `Datadog::Tracing.active_trace`
+
+Returns the currently active `TraceOperation`, or `nil` if no trace is active.
+
+```ruby
+current_trace = Datadog::Tracing.active_trace
+```
+
+## Setting tags on spans
+
+Add key-value metadata to any span using `span.set_tag`:
+
+```ruby
+Datadog::Tracing.trace('web.request') do |span|
+  span.set_tag('http.method', 'GET')
+  span.set_tag('http.url', '/users')
+  span.set_tag('user.id', current_user.id)
+end
+```
+
+To add tags to the active span from anywhere in the call stack:
+
+```ruby
+current_span = Datadog::Tracing.active_span
+current_span.set_tag('my_tag', 'my_value') unless current_span.nil?
+```
+
+## Recording exceptions
+
+Record a rescued exception on the current span. This adds the exception as a span event and can be used to report multiple exceptions during a span's lifetime:
+
+```ruby
+rescue => e
+  current_span = Datadog::Tracing.active_span
+  current_span&.record_exception(e, attributes: { 'foo' => 'bar' })
+end
+```
+
+## Span events
+
+Span events are timestamped annotations attached to a span. They are useful for recording structured logs, exceptions, or custom milestones during a span's lifetime.
+
+Create and attach a span event manually:
+
+```ruby
+event = Datadog::Tracing::SpanEvent.new(
+  'custom.event.name',
+  attributes: { 'key1' => 'value1', 'key2' => 123 }
+)
+
+span.span_events << event
+```
+
+Each event requires a name and accepts an optional `attributes` hash and an optional timestamp in nanoseconds. If no timestamp is given, the current time is used. Multiple events can be added to a single span.
+
+<Tip>
+  Use span events to record application-specific milestones or attach structured log data directly to a trace — without creating child spans.
+</Tip>
+
+## Enriching nested spans
+
+You can tag additional information from any method in the call stack, as long as a span is active:
+
+```ruby
+def process_order(order)
+  # Called while a parent span is active
+  current_span = Datadog::Tracing.active_span
+  current_span&.set_tag('order.id', order.id)
+  current_span&.set_tag('order.total', order.total)
+
+  # ... processing logic
+end
+```
+
+`active_span` returns `nil` if no span is currently active, so always guard against `nil` before calling methods on it.

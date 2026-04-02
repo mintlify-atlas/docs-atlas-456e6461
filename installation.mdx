@@ -1,0 +1,168 @@
+---
+title: "Installation"
+description: "Install the datadog gem and connect your Ruby application to the Datadog Agent."
+keywords: ["ruby", "install", "gemfile", "bundle", "datadog agent", "apm"]
+---
+
+Adding tracing to your Ruby application takes three steps: configure the Datadog Agent, add the gem, and connect your application to the Agent.
+
+## Prerequisites
+
+You need a running Datadog Agent with APM enabled before the gem can send data. If you have not yet installed the Agent, follow the [Datadog Agent installation guide](https://docs.datadoghq.com/agent/) first.
+
+<Steps>
+
+<Step title="Configure the Datadog Agent for APM">
+
+Enable APM on the Agent by setting the `DD_APM_ENABLED` environment variable or editing the Agent configuration file.
+
+<Tabs>
+  <Tab title="Environment variable">
+    ```bash
+    DD_APM_ENABLED=true
+    ```
+  </Tab>
+  <Tab title="datadog.yaml">
+    ```yaml
+    apm_config:
+      enabled: true
+    ```
+  </Tab>
+</Tabs>
+
+**In containerized environments** (Docker, Kubernetes, ECS, Fargate), also allow the Agent to receive traces from other containers:
+
+<Tabs>
+  <Tab title="Environment variable">
+    ```bash
+    DD_APM_NON_LOCAL_TRAFFIC=true
+    ```
+  </Tab>
+  <Tab title="datadog.yaml">
+    ```yaml
+    apm_config:
+      apm_non_local_traffic: true
+    ```
+  </Tab>
+</Tabs>
+
+<Tip>
+  For platform-specific Agent setup instructions, see the Datadog documentation for [Docker](https://docs.datadoghq.com/agent/docker/apm/?tab=ruby), [Kubernetes](https://docs.datadoghq.com/agent/kubernetes/apm/?tab=helm), [Amazon ECS](https://docs.datadoghq.com/agent/amazon_ecs/apm/?tab=ruby), or [Fargate](https://docs.datadoghq.com/integrations/ecs_fargate/#trace-collection).
+</Tip>
+
+</Step>
+
+<Step title="Add the gem to your Gemfile">
+
+<Tabs>
+  <Tab title="Rails / Hanami">
+    Use the `require:` option to enable zero-config auto-instrumentation. The gem automatically instruments all supported frameworks and libraries it detects at boot time.
+
+    ```ruby
+    source 'https://rubygems.org'
+    gem 'datadog', require: 'datadog/auto_instrument'
+    ```
+  </Tab>
+  <Tab title="Other Ruby apps">
+    Add the gem without the `require:` option. You will manually require supported libraries and then load auto-instrumentation after them.
+
+    ```ruby
+    source 'https://rubygems.org'
+    gem 'datadog'
+    ```
+  </Tab>
+</Tabs>
+
+</Step>
+
+<Step title="Install the gem">
+
+```bash
+bundle install
+```
+
+The gem ships native extensions for profiling. If the native extension cannot be compiled on your platform, the gem falls back gracefully — tracing and other pure-Ruby features continue to work.
+
+</Step>
+
+<Step title="Connect your application to the Datadog Agent">
+
+By default, `datadog` connects to the Agent using the first available option in this order:
+
+1. Any explicitly provided hostname, port, or transport in `Datadog.configure`
+2. Unix Domain Socket at `/var/run/datadog/apm.socket`
+3. HTTP over TCP at `127.0.0.1:8126`
+
+If your Agent is listening at one of these locations, no further configuration is needed.
+
+**Custom hostname or port (HTTP over TCP)**
+
+If your Agent runs on a different host or port, configure the tracer:
+
+```ruby
+Datadog.configure do |c|
+  c.agent.host = 'my-agent-host'
+  c.agent.port = 8126
+end
+```
+
+You can also use environment variables:
+
+```bash
+DD_AGENT_HOST=my-agent-host
+DD_TRACE_AGENT_PORT=8126
+```
+
+**Unix Domain Socket (UDS)**
+
+To communicate via UDS, set the socket path on the Agent and point the tracer to it:
+
+```bash
+# Agent configuration
+DD_APM_RECEIVER_SOCKET=/var/run/datadog/apm.socket
+```
+
+```ruby
+# Application configuration
+Datadog.configure do |c|
+  c.agent.uds_path = '/var/run/datadog/apm.socket'
+end
+```
+
+<Note>
+  The gem automatically detects and uses `/var/run/datadog/apm.socket` if it exists, so explicit UDS configuration is only needed for non-default socket paths.
+</Note>
+
+</Step>
+
+</Steps>
+
+## Verify the installation
+
+After starting your application, your services should appear on the [APM Services page](https://app.datadoghq.com/apm/services) within a few minutes.
+
+If you do not see traces, check:
+
+- The Datadog Agent is running and reachable from your application.
+- `DD_APM_ENABLED=true` is set on the Agent.
+- The Agent port (`8126`) is not blocked by a firewall or network policy.
+- Your application has handled at least one request since starting.
+
+See the [troubleshooting guide](/guides/troubleshooting) for a full checklist and debug steps.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Instrument a Rails or plain Ruby app and send your first traces.
+  </Card>
+  <Card title="Auto-instrumentation" icon="bolt" href="/configuration/auto-instrumentation">
+    Learn how `datadog/auto_instrument` works and which libraries it covers.
+  </Card>
+  <Card title="Integrations" icon="plug" href="/tracing/integrations">
+    Browse 70+ supported frameworks and configure individual integrations.
+  </Card>
+  <Card title="Environment variables" icon="terminal" href="/configuration/environment-variables">
+    Configure the gem without code using environment variables.
+  </Card>
+</CardGroup>

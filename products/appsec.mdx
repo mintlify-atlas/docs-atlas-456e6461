@@ -1,0 +1,165 @@
+---
+title: "App & API Protection (AppSec)"
+description: "Detect and block web application attacks at runtime using the Datadog App & API Protection library for Ruby."
+keywords: ["appsec", "app security", "waf", "application protection", "rasp", "sql injection", "xss", "ruby"]
+---
+
+Datadog App & API Protection (AppSec) instruments your Ruby web application to detect and block common attack patterns — SQL injection, cross-site scripting, path traversal, server-side request forgery, and more — without changing your application code. It inspects incoming HTTP requests and outbound calls at runtime using an embedded rules engine ([libddwaf](https://github.com/DataDog/libddwaf)) and reports attack events to the Datadog Security portal.
+
+<Note>
+  AppSec operates independently from distributed tracing. You can enable it in applications that do not use tracing, and you can enable tracing without enabling AppSec. When both are active, AppSec attack events are linked to the corresponding trace.
+</Note>
+
+## How it works
+
+AppSec integrates as Rack middleware. When a request arrives, the middleware passes request data (headers, path, query string, body, and user information) to libddwaf, which evaluates the data against a managed ruleset. If the request matches an attack pattern, AppSec can:
+
+- **Block the request** and return a 403 response (blocking mode)
+- **Detect and report** the attack without blocking (detection mode)
+
+The ruleset is managed by Datadog and updated automatically via Remote Configuration without requiring a gem upgrade or application restart.
+
+In addition to passive rule-based detection, **RASP** (Runtime Application Self-Protection) is enabled by default. RASP monitors dangerous operations triggered from within the application — for example, a SQL query containing user-supplied data — and blocks them at the point of execution.
+
+## Requirements
+
+- Rack-based Ruby application (Rails, Sinatra, Hanami, or any other Rack-compatible framework)
+- `datadog` gem v1.1.0 or higher
+- Datadog Agent 7.x or higher running alongside the application
+
+## Supported integrations
+
+AppSec instruments the following libraries automatically when they are loaded:
+
+| Library | Notes |
+|---|---|
+| Rack | Core HTTP request/response interception |
+| Rails | Request pipeline, Active Record parameter filtering |
+| Sinatra | Route-level instrumentation |
+| GraphQL | Query-level attack detection |
+| Devise | User tracking for authentication events |
+| Faraday | Outbound SSRF detection (RASP) |
+| Excon | Outbound SSRF detection (RASP) |
+| rest-client | Outbound SSRF detection (RASP) |
+| Active Record | SQL injection detection (RASP) |
+
+## Setup
+
+<Steps>
+  <Step title="Add the gem">
+    Ensure the `datadog` gem is present in your `Gemfile`:
+
+    ```ruby
+    gem 'datadog', '~> 2.0'
+    ```
+
+    Run `bundle install`.
+  </Step>
+
+  <Step title="Enable AppSec">
+    In your `Datadog.configure` block, enable AppSec and activate the framework integration:
+
+    ```ruby
+    Datadog.configure do |c|
+      c.appsec.enabled = true
+      c.appsec.instrument :rails   # or :sinatra, :rack, :graphql
+    end
+    ```
+
+    Or enable via environment variable without changing code:
+
+    ```bash
+    DD_APPSEC_ENABLED=true
+    ```
+  </Step>
+
+  <Step title="Deploy and verify">
+    Restart your application. Datadog AppSec initializes during boot and attaches the Rack middleware automatically. You can verify it is active by sending a test attack request:
+
+    ```bash
+    curl "https://example.com/?param=<script>alert(1)</script>"
+    ```
+
+    If blocking mode is enabled, the request returns a 403 response. In either mode, the event appears in the Datadog Security portal under **Security > Application Security**.
+  </Step>
+</Steps>
+
+## Configuration options
+
+<Tabs>
+  <Tab title="Environment variables">
+    | Variable | Type | Default | Description |
+    |---|---|---|---|
+    | `DD_APPSEC_ENABLED` | Boolean | `false` | Enable App & API Protection |
+    | `DD_APPSEC_RASP_ENABLED` | Boolean | `true` | Enable Runtime Application Self-Protection |
+    | `DD_APPSEC_RULES` | String | `:recommended` | Path to a custom ruleset file, or `:recommended` to use the managed ruleset |
+    | `DD_APPSEC_WAF_TIMEOUT` | Integer (µs) | `5000` | Maximum time (microseconds) libddwaf can spend evaluating a single request |
+    | `DD_APPSEC_TRACE_RATE_LIMIT` | Integer | `100` | Maximum security traces per second |
+    | `DD_APPSEC_OBFUSCATION_PARAMETER_KEY_REGEXP` | String | (built-in) | Regex for request parameter keys to redact from attack reports |
+    | `DD_APPSEC_OBFUSCATION_PARAMETER_VALUE_REGEXP` | String | (built-in) | Regex for request parameter values to redact from attack reports |
+    | `DD_APPSEC_STACK_TRACE_ENABLED` | Boolean | `true` | Collect stack traces for attack events |
+    | `DD_APPSEC_MAX_STACK_TRACE_DEPTH` | Integer | `32` | Maximum stack frames per stack trace |
+    | `DD_API_SECURITY_ENABLED` | Boolean | `true` | Enable API Security schema collection |
+  </Tab>
+  <Tab title="Ruby configuration">
+    ```ruby
+    Datadog.configure do |c|
+      c.appsec.enabled      = true
+      c.appsec.rasp_enabled = true
+      c.appsec.ruleset      = :recommended  # or a path string
+
+      c.appsec.waf_timeout       = 5_000   # microseconds
+      c.appsec.trace_rate_limit  = 100     # traces/sec
+
+      c.appsec.stack_trace.enabled         = true
+      c.appsec.stack_trace.max_depth       = 32
+      c.appsec.stack_trace.max_stack_traces = 2
+
+      c.appsec.auto_user_instrumentation.mode = 'identification'  # 'anonymization' or 'disabled'
+
+      c.appsec.api_security.enabled      = true
+      c.appsec.api_security.sample_delay = 30  # seconds between schema samples per endpoint
+    end
+    ```
+  </Tab>
+</Tabs>
+
+## Blocking mode vs detection mode
+
+AppSec defaults to **detection mode**: attacks are recorded and reported, but requests are allowed through. To enable **blocking mode**, set the block action in your Datadog service configuration via the Datadog UI (under **Security > App & API Protection > Service Configuration**). Blocking is controlled remotely and does not require an application restart or code change.
+
+When a request is blocked, AppSec returns a 403 response. You can customise the response body by providing template files:
+
+```bash
+DD_APPSEC_HTTP_BLOCKED_TEMPLATE_HTML=/path/to/blocked.html
+DD_APPSEC_HTTP_BLOCKED_TEMPLATE_JSON=/path/to/blocked.json
+DD_APPSEC_HTTP_BLOCKED_TEMPLATE_TEXT=/path/to/blocked.txt
+```
+
+## User tracking
+
+When Devise is instrumented, AppSec automatically tracks authenticated user identities and links them to attack events. The tracking mode controls how user IDs are reported:
+
+| Mode | Behavior |
+|---|---|
+| `identification` (default) | Reports the user's actual identifier |
+| `anonymization` | Reports a hash of the identifier |
+| `disabled` | Disables user tracking |
+
+```ruby
+Datadog.configure do |c|
+  c.appsec.auto_user_instrumentation.mode = 'anonymization'
+end
+```
+
+Or via environment variable:
+
+```bash
+DD_APPSEC_AUTO_USER_INSTRUMENTATION_MODE=anonymization
+```
+
+## Further reading
+
+- [Datadog App & API Protection documentation](https://docs.datadoghq.com/security/application_security/)
+- [Managed ruleset changelog](https://docs.datadoghq.com/security/application_security/threats/library_configuration/)
+- See [/guides/compatibility](/guides/compatibility) for supported Ruby versions
